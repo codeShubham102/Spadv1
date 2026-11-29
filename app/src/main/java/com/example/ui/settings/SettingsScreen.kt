@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.model.DefaultProfiles
+import com.example.core.model.PcConnectionState
 import com.example.core.model.RgbConfig
 import com.example.core.model.RgbEffectMode
 import com.example.ui.gamepad.GamepadViewModel
@@ -74,6 +76,7 @@ fun SettingsScreen(
     viewModel: GamepadViewModel,
     onNavigateBack: () -> Unit,
     onOpenTvDialog: () -> Unit = {},
+    onOpenPcDialog: () -> Unit = onOpenTvDialog,
     onOpenProfilesDialog: () -> Unit = {},
     onNavigateToEditor: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -84,6 +87,8 @@ fun SettingsScreen(
     val activeProfile by viewModel.activeProfile.collectAsState()
     val tvState by viewModel.tvConnectionState.collectAsState()
     val latency by viewModel.latencyMs.collectAsState()
+    val pcState by viewModel.pcConnectionState.collectAsState()
+    val pcLatency by viewModel.pcLatencyMs.collectAsState()
 
     var pcIp by remember(prefs.pcReceiverIp) { mutableStateOf(prefs.pcReceiverIp) }
     var pcPort by remember(prefs.pcReceiverPort) { mutableStateOf(prefs.pcReceiverPort.toString()) }
@@ -125,6 +130,36 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // PC Wi-Fi Gaming Tile
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("PC Wi-Fi Gaming", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    text = when (val st = pcState) {
+                                        is PcConnectionState.Connected -> "Connected to ${st.pcName} • ${pcLatency}ms"
+                                        is PcConnectionState.Connecting -> "Connecting to ${st.pcName}..."
+                                        is PcConnectionState.Error -> "PC link error"
+                                        else -> "Auto-discover & play PC games over Wi-Fi"
+                                    },
+                                    color = if (pcState is PcConnectionState.Connected) Color(0xFF00F0FF) else Color(0xFF94A3B8),
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Button(
+                                onClick = onOpenPcDialog,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00F0FF), contentColor = Color.Black),
+                                modifier = Modifier.testTag("btn_settings_open_pc")
+                            ) {
+                                Text("Connect PC", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                        }
+
+                        Divider(color = Color(0xFF1E293B))
+
                         // TV Connection Tile
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -132,13 +167,13 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Samsung Smart TV", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("Samsung Smart TV & Bluetooth", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 Text(
                                     text = when (tvState) {
                                         is com.example.core.model.TvConnectionState.Connected -> "Connected • ${latency}ms latency"
                                         is com.example.core.model.TvConnectionState.Connecting -> "Connecting to TV..."
                                         is com.example.core.model.TvConnectionState.PairingPrompt -> "Waiting for approval on TV"
-                                        else -> "Not connected"
+                                        else -> "Bluetooth Xbox Gamepad & Wi-Fi Remote"
                                     },
                                     color = if (tvState is com.example.core.model.TvConnectionState.Connected) Color(0xFF00FF66) else Color(0xFF94A3B8),
                                     fontSize = 12.sp
@@ -146,7 +181,7 @@ fun SettingsScreen(
                             }
                             Button(
                                 onClick = onOpenTvDialog,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00F0FF), contentColor = Color.Black),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF107C10), contentColor = Color.White),
                                 modifier = Modifier.testTag("btn_settings_open_tv")
                             ) {
                                 Text("Manage TV", fontWeight = FontWeight.Bold, fontSize = 11.sp)
@@ -447,50 +482,120 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. PC Receiver Target
+            // 4. PC Wi-Fi Receiver Target & Features
             item {
-                SectionHeader("OPTIONAL PC RECEIVER", Icons.Default.Tv)
+                SectionHeader("PC WI-FI RECEIVER & GAMEPAD", Icons.Default.Computer)
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = "Stream low-latency 24-byte UDP packets to your gaming PC running spad_pc_receiver.py for virtual Xbox 360 controller emulation.",
+                            text = "Use S!pad as an ultra-low-latency wireless Xbox 360 / DualShock 4 / Keyboard controller on Windows, Mac, or Linux via receiver/spad_pc_receiver.py.",
                             color = Color(0xFF94A3B8),
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
                         )
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = pcIp,
                                 onValueChange = { pcIp = it },
-                                label = { Text("PC IP Address", fontSize = 11.sp) },
+                                label = { Text("PC Wi-Fi IP Address", fontSize = 11.sp) },
+                                placeholder = { Text("e.g. 192.168.1.45", color = Color(0xFF64748B), fontSize = 11.sp) },
+                                singleLine = true,
                                 modifier = Modifier.weight(2f),
                                 textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp)
                             )
                             OutlinedTextField(
                                 value = pcPort,
-                                onValueChange = { pcPort = it },
-                                label = { Text("Port", fontSize = 11.sp) },
+                                onValueChange = { pcPort = it.filter { ch -> ch.isDigit() } },
+                                label = { Text("UDP Port", fontSize = 11.sp) },
+                                singleLine = true,
                                 modifier = Modifier.weight(1f),
                                 textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp)
                             )
                         }
 
-                        Button(
-                            onClick = {
-                                val portInt = pcPort.toIntOrNull() ?: 5150
-                                scope.launch {
-                                    viewModel.preferencesRepository.setPcReceiver(pcIp.trim(), portInt)
-                                    viewModel.pcTransport.configureTarget(pcIp.trim(), portInt)
-                                    Toast.makeText(context, "Saved PC Receiver configuration", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00F0FF), contentColor = Color.Black),
-                            modifier = Modifier.align(Alignment.End)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Save PC Target", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            OutlinedButton(
+                                onClick = onOpenPcDialog,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Auto-Scan PCs", color = Color(0xFF00F0FF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = {
+                                    val portInt = pcPort.toIntOrNull()?.coerceIn(1024, 65535) ?: 5150
+                                    val cleanIp = pcIp.trim()
+                                    if (cleanIp.isNotBlank()) {
+                                        viewModel.connectToPc(cleanIp, portInt)
+                                        Toast.makeText(context, "Connecting to PC at $cleanIp:$portInt...", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Enter PC IP or tap Auto-Scan PCs", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00F0FF), contentColor = Color.Black),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Save & Connect", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+
+                        Divider(color = Color(0xFF1E293B))
+
+                        // Auto-Connect to PC Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-Connect to Saved PC", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Reconnect automatically when S!pad starts", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = prefs.pcAutoConnect,
+                                onCheckedChange = { viewModel.setPcAutoConnect(it) },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF00F0FF), checkedTrackColor = Color(0xFF003840))
+                            )
+                        }
+
+                        // PC Game Rumble Vibration Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("PC Game Rumble Feedback", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Vibrate phone in sync with PC game rumble motors", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = prefs.pcRumbleEnabled,
+                                onCheckedChange = { viewModel.setPcRumbleEnabled(it) },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFBD00FF), checkedTrackColor = Color(0xFF38004C))
+                            )
+                        }
+
+                        // Live Telemetry HUD Pill Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Live Connection Status Pill", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Show compact PC / TV ping & status bar at top of controller", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = prefs.showLiveTelemetryHud,
+                                onCheckedChange = { viewModel.setShowLiveTelemetryHud(it) },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF00FF66), checkedTrackColor = Color(0xFF004D20))
+                            )
                         }
                     }
                 }
@@ -674,7 +779,7 @@ fun SettingsScreen(
                     onClick = {
                         showResetDialog = false
                         viewModel.resetEverythingToDefault {
-                            pcIp = "192.168.1.100"
+                            pcIp = ""
                             pcPort = "5150"
                             Toast.makeText(context, "All settings and layouts restored to default", Toast.LENGTH_LONG).show()
                         }

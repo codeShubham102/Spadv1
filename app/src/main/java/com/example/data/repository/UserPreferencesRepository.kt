@@ -24,8 +24,12 @@ data class SpadUserPreferences(
     val hapticEnabled: Boolean = true,
     val hapticStrength: Float = 0.8f,
     val experimentalGamingHub: Boolean = false,
-    val pcReceiverIp: String = "192.168.1.100",
+    val pcReceiverIp: String = "",
+    val pcReceiverName: String = "",
     val pcReceiverPort: Int = 5150,
+    val pcAutoConnect: Boolean = true,
+    val pcRumbleEnabled: Boolean = true,
+    val showLiveTelemetryHud: Boolean = true,
     val batterySaverMode: Boolean = true
 )
 
@@ -44,7 +48,11 @@ class UserPreferencesRepository(private val context: Context) {
         val HAPTIC_STRENGTH = floatPreferencesKey("haptic_strength")
         val EXPERIMENTAL_GAMING_HUB = booleanPreferencesKey("experimental_gaming_hub")
         val PC_RECEIVER_IP = stringPreferencesKey("pc_receiver_ip")
+        val PC_RECEIVER_NAME = stringPreferencesKey("pc_receiver_name")
         val PC_RECEIVER_PORT = intPreferencesKey("pc_receiver_port")
+        val PC_AUTO_CONNECT = booleanPreferencesKey("pc_auto_connect")
+        val PC_RUMBLE_ENABLED = booleanPreferencesKey("pc_rumble_enabled")
+        val SHOW_LIVE_TELEMETRY_HUD = booleanPreferencesKey("show_live_telemetry_hud")
         val BATTERY_SAVER_MODE = booleanPreferencesKey("battery_saver_mode")
     }
 
@@ -61,8 +69,12 @@ class UserPreferencesRepository(private val context: Context) {
             hapticEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
             hapticStrength = prefs[Keys.HAPTIC_STRENGTH] ?: 0.8f,
             experimentalGamingHub = prefs[Keys.EXPERIMENTAL_GAMING_HUB] ?: false,
-            pcReceiverIp = prefs[Keys.PC_RECEIVER_IP] ?: "192.168.1.100",
+            pcReceiverIp = prefs[Keys.PC_RECEIVER_IP] ?: "",
+            pcReceiverName = prefs[Keys.PC_RECEIVER_NAME] ?: "",
             pcReceiverPort = prefs[Keys.PC_RECEIVER_PORT] ?: 5150,
+            pcAutoConnect = prefs[Keys.PC_AUTO_CONNECT] ?: true,
+            pcRumbleEnabled = prefs[Keys.PC_RUMBLE_ENABLED] ?: true,
+            showLiveTelemetryHud = prefs[Keys.SHOW_LIVE_TELEMETRY_HUD] ?: true,
             batterySaverMode = prefs[Keys.BATTERY_SAVER_MODE] ?: true
         )
     }
@@ -108,11 +120,26 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.EXPERIMENTAL_GAMING_HUB] = enabled }
     }
 
-    suspend fun setPcReceiver(ip: String, port: Int) {
+    suspend fun setPcReceiver(ip: String, port: Int, name: String = "") {
         context.dataStore.edit {
             it[Keys.PC_RECEIVER_IP] = ip
             it[Keys.PC_RECEIVER_PORT] = port
+            if (name.isNotBlank()) {
+                it[Keys.PC_RECEIVER_NAME] = name
+            }
         }
+    }
+
+    suspend fun setPcAutoConnect(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PC_AUTO_CONNECT] = enabled }
+    }
+
+    suspend fun setPcRumbleEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PC_RUMBLE_ENABLED] = enabled }
+    }
+
+    suspend fun setShowLiveTelemetryHud(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_LIVE_TELEMETRY_HUD] = enabled }
     }
 
     suspend fun setBatterySaverMode(enabled: Boolean) {
@@ -126,8 +153,12 @@ class UserPreferencesRepository(private val context: Context) {
             it[Keys.HAPTIC_ENABLED] = true
             it[Keys.HAPTIC_STRENGTH] = 0.8f
             it[Keys.EXPERIMENTAL_GAMING_HUB] = false
-            it[Keys.PC_RECEIVER_IP] = "192.168.1.100"
+            it[Keys.PC_RECEIVER_IP] = ""
+            it[Keys.PC_RECEIVER_NAME] = ""
             it[Keys.PC_RECEIVER_PORT] = 5150
+            it[Keys.PC_AUTO_CONNECT] = true
+            it[Keys.PC_RUMBLE_ENABLED] = true
+            it[Keys.SHOW_LIVE_TELEMETRY_HUD] = true
             it[Keys.BATTERY_SAVER_MODE] = true
         }
     }

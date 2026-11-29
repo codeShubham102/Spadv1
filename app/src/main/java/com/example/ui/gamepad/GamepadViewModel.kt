@@ -8,6 +8,7 @@ import com.example.core.engine.HapticFeedbackManager
 import com.example.core.model.DefaultProfiles
 import com.example.core.model.GamepadButton
 import com.example.core.model.GamepadProfile
+import com.example.core.model.PcConnectionState
 import com.example.core.model.SpadInputState
 import com.example.core.model.StickConfig
 import com.example.core.model.TvConnectionState
@@ -43,7 +44,11 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
             preferencesRepository.saveTvConnection(currentPrefs.lastTvIp, currentPrefs.lastTvName, token)
         }
     }
-    val pcTransport = PcReceiverUdpTransport()
+    val pcTransport = PcReceiverUdpTransport { leftMotor, rightMotor ->
+        if (_preferencesFlow.value.pcRumbleEnabled) {
+            hapticManager.performRumble(leftMotor, rightMotor, _activeProfile.value.hapticConfig)
+        }
+    }
     val bluetoothGamepadManager = com.example.data.bluetooth.BluetoothGamepadManager(application) { address, name ->
         viewModelScope.launch {
             preferencesRepository.saveBtTvConnection(address, name)
@@ -54,6 +59,9 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
     val inputState: StateFlow<SpadInputState> = inputEngine.inputState
     val tvConnectionState: StateFlow<TvConnectionState> = tvTransport.connectionState
     val latencyMs: StateFlow<Long> = tvTransport.latencyMs
+    val pcConnectionState: StateFlow<PcConnectionState> = pcTransport.connectionState
+    val pcLatencyMs: StateFlow<Long> = pcTransport.latencyMs
+    val pcPacketsPerSecond: StateFlow<Int> = pcTransport.packetsPerSecond
     val bluetoothState = bluetoothGamepadManager.state
 
     private val _preferencesFlow = MutableStateFlow(SpadUserPreferences())
@@ -67,6 +75,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
 
     private var rgbTickerJob: Job? = null
     private var inputDispatchJob: Job? = null
+    private var attemptedInitialPcAutoConnect = false
 
     init {
         viewModelScope.launch {
@@ -79,6 +88,15 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
                 bluetoothGamepadManager.preferredAddress = prefs.lastBtTvAddress
                 bluetoothGamepadManager.autoConnectEnabled = prefs.btAutoConnect
                 pcTransport.configureTarget(prefs.pcReceiverIp, prefs.pcReceiverPort)
+                if (!attemptedInitialPcAutoConnect && prefs.pcAutoConnect && prefs.pcReceiverIp.isNotBlank()) {
+                    attemptedInitialPcAutoConnect = true
+                    pcTransport.connect(
+                        host = prefs.pcReceiverIp,
+                        port = prefs.pcReceiverPort,
+                        pcName = prefs.pcReceiverName,
+                        silentFail = true
+                    )
+                }
                 val profile = profileRepository.getProfileById(prefs.activeProfileId)
                 if (profile != null) {
                     _activeProfile.value = profile
@@ -127,10 +145,12 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
                 if (tvConnectionState.value is TvConnectionState.Connected) {
                     tvTransport.sendInputState(state)
                 }
-                // 2. Send to Samsung TV over Bluetooth HID (for Xbox App / Gaming Hub)
+                // 2. Send to Samsung TV / PC over Bluetooth HID
                 bluetoothGamepadManager.sendInputState(state)
-                // 3. Send to PC over UDP
-                pcTransport.sendInput(state)
+                // 3. Send to PC over Wi-Fi UDP (only transmits when handshake-connected)
+                if (pcConnectionState.value is PcConnectionState.Connected) {
+                    pcTransport.sendInput(state)
+                }
             }
         }
     }
@@ -176,6 +196,7 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
 
     fun resetEverythingToDefault(onComplete: () -> Unit = {}) {
         viewModelScope.launch {
+            pcTransport.disconnect()
             profileRepository.resetAllToDefaults()
             preferencesRepository.resetToDefaults()
             _activeProfile.value = DefaultProfiles.XBOX
@@ -193,6 +214,42 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             tvTransport.disconnect()
         }
+    }
+
+    fun connectToPc(ip: String, port: Int = 5150, name: String = "") {
+        val cleanIp = ip.trim()
+        if (cleanIp.isBlank()) return
+        val displayName = name.ifBlank { cleanIp }
+        viewModelScope.launch {
+            preferencesRepository.setPcReceiver(cleanIp, port, displayName)
+        }
+        pcTransport.connect(host = cleanIp, port = port, pcName = displayName, silentFail = false)
+    }
+
+    fun disconnectPc() {
+        pcTransport.disconnect()
+    }
+
+    fun setPcAutoConnect(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPcAutoConnect(enabled)
+        }
+    }
+
+    fun setPcRumbleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPcRumbleEnabled(enabled)
+        }
+    }
+
+    fun setShowLiveTelemetryHud(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setShowLiveTelemetryHud(enabled)
+        }
+    }
+
+    fun triggerTestHaptic() {
+        hapticManager.performHeavyHaptic(_activeProfile.value.hapticConfig)
     }
 
     fun setBtAutoConnect(enabled: Boolean) {
@@ -216,9 +273,9 @@ class GamepadViewModel(application: Application) : AndroidViewModel(application)
         rgbTickerJob?.cancel()
         inputDispatchJob?.cancel()
         bluetoothGamepadManager.stop()
+        pcTransport.close()
         viewModelScope.launch {
             tvTransport.disconnect()
-            pcTransport.close()
         }
     }
 }

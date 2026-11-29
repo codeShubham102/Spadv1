@@ -280,4 +280,59 @@ class ExampleRobolectricTest {
         btManager.stop()
         assertEquals(com.example.data.bluetooth.BluetoothControllerState.Disabled, btManager.state.value)
     }
+
+    @Test
+    fun pc_wifi_ping_pong_rumble_and_disconnect_packets() {
+        // 1. PING packet format
+        val pingBytes = SpadPacketSerializer.createPingPacket(sequence = 77L, timestampMs = 123456L)
+        assertEquals(PacketConstants.PACKET_SIZE_BYTES, pingBytes.size)
+        val pingBuf = ByteBuffer.wrap(pingBytes).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(PacketConstants.MAGIC_HEADER, pingBuf.short)
+        assertEquals(PacketConstants.PROTOCOL_VERSION, pingBuf.get())
+        assertEquals(PacketConstants.FLAG_PING, pingBuf.get())
+        assertEquals(77, pingBuf.int)
+        assertEquals(123456, pingBuf.int)
+
+        // 2. DISCONNECT packet format
+        val discBytes = SpadPacketSerializer.createDisconnectPacket(sequence = 78L, timestampMs = 123500L)
+        assertEquals(PacketConstants.PACKET_SIZE_BYTES, discBytes.size)
+        val discBuf = ByteBuffer.wrap(discBytes).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(PacketConstants.MAGIC_HEADER, discBuf.short)
+        assertEquals(PacketConstants.PROTOCOL_VERSION, discBuf.get())
+        assertEquals(PacketConstants.FLAG_DISCONNECT, discBuf.get())
+
+        // 3. PONG packet parsing (14 bytes matching PC receiver struct <HBBIIH)
+        val pongBuf = ByteBuffer.allocate(14).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(PacketConstants.MAGIC_HEADER)
+            .put(PacketConstants.PROTOCOL_VERSION)
+            .put(PacketConstants.FLAG_PONG)
+            .putInt(77)
+            .putInt(123456)
+            .putShort(1.toShort()) // Xbox 360 mode
+        val parsedPong = SpadPacketSerializer.parsePongPacket(pongBuf.array())
+        assertNotNull(parsedPong)
+        assertEquals(77, parsedPong!!.sequence)
+        assertEquals(123456, parsedPong.echoedTimestampLow32)
+        assertEquals(1, parsedPong.driverModeCode)
+        assertEquals("Xbox 360 Virtual Pad", SpadPacketSerializer.driverModeLabel(parsedPong.driverModeCode))
+        assertEquals("DualShock 4 Virtual Pad", SpadPacketSerializer.driverModeLabel(2))
+        assertEquals("Keyboard & Mouse Mode", SpadPacketSerializer.driverModeLabel(3))
+
+        // 4. RUMBLE packet parsing (6 bytes matching PC receiver struct <HBBBB)
+        val rumbleBuf = ByteBuffer.allocate(PacketConstants.RUMBLE_PACKET_SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(PacketConstants.MAGIC_HEADER)
+            .put(PacketConstants.PROTOCOL_VERSION)
+            .put(PacketConstants.FLAG_RUMBLE)
+            .put(220.toByte())
+            .put(140.toByte())
+        val parsedRumble = SpadPacketSerializer.parseRumblePacket(rumbleBuf.array())
+        assertNotNull(parsedRumble)
+        assertEquals(220, parsedRumble!!.leftMotor)
+        assertEquals(140, parsedRumble.rightMotor)
+
+        // 5. Invalid packet rejection
+        assertNull(SpadPacketSerializer.parsePongPacket(ByteArray(4)))
+        assertNull(SpadPacketSerializer.parseRumblePacket(ByteArray(3)))
+    }
 }
+

@@ -1,0 +1,5 @@
+# Virtual Xbox 360 & DualShock 4 controller driver (Windows / Linux)
+vgamepad>=0.1.0
+
+# Optional cross-platform Keyboard & Mouse mode (macOS / Linux; Windows works natively without it)
+pynput>=1.7.6

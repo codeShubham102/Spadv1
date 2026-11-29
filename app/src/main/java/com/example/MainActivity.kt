@@ -61,6 +61,7 @@ fun SpadAppRoot() {
     val activeProfile by gamepadViewModel.activeProfile.collectAsState()
 
     var showTvDialog by remember { mutableStateOf(false) }
+    var hubInitialTab by remember { mutableStateOf(0) }
     var showProfileDialog by remember { mutableStateOf(false) }
 
     val navController = rememberNavController()
@@ -91,6 +92,11 @@ fun SpadAppRoot() {
                         navController.navigate("settings")
                     },
                     onOpenTvDialog = {
+                        hubInitialTab = 1
+                        showTvDialog = true
+                    },
+                    onOpenPcDialog = {
+                        hubInitialTab = 0
                         showTvDialog = true
                     },
                     onOpenProfilesDialog = {
@@ -101,6 +107,7 @@ fun SpadAppRoot() {
                 if (showTvDialog) {
                     TvConnectDialog(
                         viewModel = gamepadViewModel,
+                        initialTab = hubInitialTab,
                         onDismiss = { showTvDialog = false }
                     )
                 }
@@ -136,6 +143,11 @@ fun SpadAppRoot() {
                         navController.popBackStack()
                     },
                     onOpenTvDialog = {
+                        hubInitialTab = 1
+                        showTvDialog = true
+                    },
+                    onOpenPcDialog = {
+                        hubInitialTab = 0
                         showTvDialog = true
                     },
                     onOpenProfilesDialog = {
@@ -149,6 +161,7 @@ fun SpadAppRoot() {
                 if (showTvDialog) {
                     TvConnectDialog(
                         viewModel = gamepadViewModel,
+                        initialTab = hubInitialTab,
                         onDismiss = { showTvDialog = false }
                     )
                 }

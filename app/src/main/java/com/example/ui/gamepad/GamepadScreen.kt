@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Refresh
@@ -63,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,6 +81,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.model.ControlType
 import com.example.core.model.GamepadButton
+import com.example.core.model.PcConnectionState
 import com.example.core.model.TvConnectionState
 import com.example.core.rgb.RgbColorEngine
 import com.example.ui.gamepad.components.ActionButtonCluster
@@ -98,12 +101,17 @@ fun GamepadScreen(
     onNavigateToSettings: () -> Unit,
     onOpenTvDialog: () -> Unit,
     onOpenProfilesDialog: () -> Unit,
+    onOpenPcDialog: () -> Unit = onOpenTvDialog,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val profile by viewModel.activeProfile.collectAsState()
     val tvState by viewModel.tvConnectionState.collectAsState()
     val latency by viewModel.latencyMs.collectAsState()
+    val pcState by viewModel.pcConnectionState.collectAsState()
+    val pcLatency by viewModel.pcLatencyMs.collectAsState()
+    val pcPps by viewModel.pcPacketsPerSecond.collectAsState()
+    val prefs by viewModel.preferencesFlow.collectAsState()
     val rgbProgress by viewModel.rgbProgress.collectAsState()
     val btState by viewModel.bluetoothState.collectAsState()
 
@@ -379,7 +387,8 @@ fun GamepadScreen(
                                 accentColor = RgbColorEngine.parseColorHex(control.colorHex),
                                 rgbGlowColor = controlRgb,
                                 isXbox = isXboxProfile,
-                                isTvConnected = tvState is TvConnectionState.Connected,
+                                isPcConnected = pcState is PcConnectionState.Connected,
+                                isTvConnected = tvState is TvConnectionState.Connected || btState is BluetoothControllerState.Connected,
                                 onClick = { isSettingsMenuOpen = true }
                             )
                         }
@@ -388,8 +397,6 @@ fun GamepadScreen(
             }
 
             // 3. CIRCLE SETTINGS BUTTON (Fallback if profile has no SETTINGS_BUTTON control)
-            // Note: Settings button is movable ONLY through the layout customization editor!
-            // In Gamepad mode, it is a fixed circular button that opens the settings menu when tapped.
             val hasSettingsControl = profile.controls.any { it.type == ControlType.SETTINGS_BUTTON && it.isVisible }
             if (!hasSettingsControl) {
                 val defSizeDp = 48.dp
@@ -405,9 +412,76 @@ fun GamepadScreen(
                         accentColor = if (isXboxProfile) Color(0xFF107C10) else Color(0xFF00F0FF),
                         rgbGlowColor = if (isXboxProfile) Color(0xFF00FF66) else Color(0xFF00F0FF),
                         isXbox = isXboxProfile,
-                        isTvConnected = tvState is TvConnectionState.Connected,
+                        isPcConnected = pcState is PcConnectionState.Connected,
+                        isTvConnected = tvState is TvConnectionState.Connected || btState is BluetoothControllerState.Connected,
                         onClick = { isSettingsMenuOpen = true }
                     )
+                }
+            }
+
+            // 3b. LIVE CONNECTION TELEMETRY HUD PILL (Top-Center, One-Tap to open PC & TV Connection Hub)
+            if (prefs.showLiveTelemetryHud) {
+                val isPcLive = pcState is PcConnectionState.Connected
+                val isBtLive = btState is BluetoothControllerState.Connected
+                val isTvLive = tvState is TvConnectionState.Connected
+
+                val hudDotColor = when {
+                    isPcLive -> Color(0xFF00F0FF)
+                    isBtLive -> Color(0xFF00FF66)
+                    isTvLive -> Color(0xFFBD00FF)
+                    pcState is PcConnectionState.Connecting -> Color(0xFFFFD600)
+                    else -> Color(0xFF64748B)
+                }
+                val hudText = when {
+                    isPcLive -> {
+                        val st = pcState as PcConnectionState.Connected
+                        val ppsSuffix = if (pcPps > 0) " • ${pcPps}Hz" else ""
+                        "PC: ${st.pcName} • ${pcLatency}ms$ppsSuffix"
+                    }
+                    isBtLive -> {
+                        val st = btState as BluetoothControllerState.Connected
+                        "BT: ${st.deviceName}"
+                    }
+                    isTvLive -> "TV Wi-Fi • ${latency}ms"
+                    pcState is PcConnectionState.Connecting -> "Connecting to PC..."
+                    else -> "Connect PC / TV"
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xCC090E1A),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isPcLive || isBtLive || isTvLive) hudDotColor.copy(alpha = 0.7f) else Color(0xFF1E293B)
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable {
+                            if (isBtLive || isTvLive) onOpenTvDialog() else onOpenPcDialog()
+                        }
+                        .testTag("hud_connection_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(hudDotColor)
+                        )
+                        Text(
+                            text = hudText,
+                            color = if (isPcLive || isBtLive || isTvLive) Color.White else Color(0xFF94A3B8),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -572,6 +646,121 @@ fun GamepadScreen(
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Text("All Profiles ▾", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // SECTION 1.5: PC WI-FI GAMING CONNECTION
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF101D2E)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (pcState is PcConnectionState.Connected) Color(0xFF00F0FF) else Color(0xFF1E293B),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Computer,
+                                                contentDescription = null,
+                                                tint = Color(0xFF00F0FF),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "PC WI-FI GAMING",
+                                                color = Color(0xFF00F0FF),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Surface(
+                                            color = when (pcState) {
+                                                is PcConnectionState.Connected -> Color(0xFF072B36)
+                                                is PcConnectionState.Connecting -> Color(0xFF281F0B)
+                                                else -> Color(0xFF1E293B)
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                when (pcState) {
+                                                    is PcConnectionState.Connected -> Color(0xFF00F0FF)
+                                                    is PcConnectionState.Connecting -> Color(0xFFFFD600)
+                                                    else -> Color(0xFF334155)
+                                                }
+                                            )
+                                        ) {
+                                            Text(
+                                                text = when (val st = pcState) {
+                                                    is PcConnectionState.Connected -> "${st.pcName} • ${pcLatency}ms"
+                                                    is PcConnectionState.Connecting -> "Connecting..."
+                                                    else -> "PC Offline"
+                                                },
+                                                color = when (pcState) {
+                                                    is PcConnectionState.Connected -> Color(0xFF00F0FF)
+                                                    is PcConnectionState.Connecting -> Color(0xFFFFD600)
+                                                    else -> Color(0xFF94A3B8)
+                                                },
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                isSettingsMenuOpen = false
+                                                onOpenPcDialog()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00F0FF), contentColor = Color.Black),
+                                            modifier = Modifier.weight(1f).testTag("btn_menu_connect_pc")
+                                        ) {
+                                            Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Connect PC (Wi-Fi)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+
+                                        if (pcState is PcConnectionState.Connected) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.disconnectPc() },
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF5252)),
+                                                border = BorderStroke(1.dp, Color(0xFFFF5252)),
+                                                modifier = Modifier.weight(0.8f)
+                                            ) {
+                                                Text("Disconnect", fontSize = 12.sp)
+                                            }
+                                        } else if (prefs.pcReceiverIp.isNotBlank()) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    viewModel.connectToPc(prefs.pcReceiverIp, prefs.pcReceiverPort, prefs.pcReceiverName)
+                                                    isSettingsMenuOpen = false
+                                                },
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF00F0FF)),
+                                                border = BorderStroke(1.dp, Color(0xFF00F0FF)),
+                                                modifier = Modifier.weight(0.8f)
+                                            ) {
+                                                Text("Quick Link", fontSize = 12.sp)
+                                            }
                                         }
                                     }
                                 }
@@ -915,6 +1104,7 @@ fun CircleSettingsButton(
     accentColor: Color,
     rgbGlowColor: Color,
     isXbox: Boolean,
+    isPcConnected: Boolean = false,
     isTvConnected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -930,7 +1120,7 @@ fun CircleSettingsButton(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         rgbGlowColor,
-                        if (isXbox) Color(0xFF107C10) else Color(0xFFBD00FF)
+                        if (isPcConnected) Color(0xFF00F0FF) else if (isXbox) Color(0xFF107C10) else Color(0xFFBD00FF)
                     )
                 ),
                 shape = CircleShape
@@ -945,18 +1135,22 @@ fun CircleSettingsButton(
             Icon(
                 imageVector = Icons.Default.Settings,
                 contentDescription = "Open Settings & Controls Menu",
-                tint = if (isXbox) Color(0xFF00FF66) else rgbGlowColor,
+                tint = if (isPcConnected) Color(0xFF00F0FF) else if (isXbox) Color(0xFF00FF66) else rgbGlowColor,
                 modifier = Modifier.size((sizeDp.value * 0.48f).coerceAtLeast(18f).dp)
             )
 
-            // TV status indicator dot
+            // Live connection indicator dot (Cyan = PC Wi-Fi, Green = BT/TV, Slate = Offline)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(3.dp)
                     .size((sizeDp.value * 0.22f).coerceIn(7f, 12f).dp)
                     .background(
-                        color = if (isTvConnected) Color(0xFF00FF66) else Color(0xFF64748B),
+                        color = when {
+                            isPcConnected -> Color(0xFF00F0FF)
+                            isTvConnected -> Color(0xFF00FF66)
+                            else -> Color(0xFF64748B)
+                        },
                         shape = CircleShape
                     )
                     .border(1.2.dp, Color(0xFF080E1C), CircleShape)
