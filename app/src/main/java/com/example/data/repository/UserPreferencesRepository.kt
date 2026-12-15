@@ -29,6 +29,10 @@ data class SpadUserPreferences(
     val pcReceiverPort: Int = 5150,
     val pcAutoConnect: Boolean = true,
     val pcRumbleEnabled: Boolean = true,
+    val lastConsoleSIp: String = "",
+    val lastConsoleSName: String = "",
+    val lastConsoleSUdpPort: Int = 9090,
+    val lastConsoleSWsPort: Int = 8765,
     val showLiveTelemetryHud: Boolean = true,
     val batterySaverMode: Boolean = true
 )
@@ -52,6 +56,10 @@ class UserPreferencesRepository(private val context: Context) {
         val PC_RECEIVER_PORT = intPreferencesKey("pc_receiver_port")
         val PC_AUTO_CONNECT = booleanPreferencesKey("pc_auto_connect")
         val PC_RUMBLE_ENABLED = booleanPreferencesKey("pc_rumble_enabled")
+        val LAST_CONSOLES_IP = stringPreferencesKey("last_consoles_ip")
+        val LAST_CONSOLES_NAME = stringPreferencesKey("last_consoles_name")
+        val LAST_CONSOLES_UDP_PORT = intPreferencesKey("last_consoles_udp_port")
+        val LAST_CONSOLES_WS_PORT = intPreferencesKey("last_consoles_ws_port")
         val SHOW_LIVE_TELEMETRY_HUD = booleanPreferencesKey("show_live_telemetry_hud")
         val BATTERY_SAVER_MODE = booleanPreferencesKey("battery_saver_mode")
     }
@@ -74,6 +82,10 @@ class UserPreferencesRepository(private val context: Context) {
             pcReceiverPort = prefs[Keys.PC_RECEIVER_PORT] ?: 5150,
             pcAutoConnect = prefs[Keys.PC_AUTO_CONNECT] ?: true,
             pcRumbleEnabled = prefs[Keys.PC_RUMBLE_ENABLED] ?: true,
+            lastConsoleSIp = prefs[Keys.LAST_CONSOLES_IP] ?: "",
+            lastConsoleSName = prefs[Keys.LAST_CONSOLES_NAME] ?: "",
+            lastConsoleSUdpPort = prefs[Keys.LAST_CONSOLES_UDP_PORT] ?: 9090,
+            lastConsoleSWsPort = prefs[Keys.LAST_CONSOLES_WS_PORT] ?: 8765,
             showLiveTelemetryHud = prefs[Keys.SHOW_LIVE_TELEMETRY_HUD] ?: true,
             batterySaverMode = prefs[Keys.BATTERY_SAVER_MODE] ?: true
         )
@@ -138,6 +150,15 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.PC_RUMBLE_ENABLED] = enabled }
     }
 
+    suspend fun saveConsoleSHost(ip: String, name: String, udpPort: Int = 9090, wsPort: Int = 8765) {
+        context.dataStore.edit {
+            it[Keys.LAST_CONSOLES_IP] = ip
+            it[Keys.LAST_CONSOLES_NAME] = name
+            it[Keys.LAST_CONSOLES_UDP_PORT] = udpPort
+            it[Keys.LAST_CONSOLES_WS_PORT] = wsPort
+        }
+    }
+
     suspend fun setShowLiveTelemetryHud(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_LIVE_TELEMETRY_HUD] = enabled }
     }
@@ -158,6 +179,10 @@ class UserPreferencesRepository(private val context: Context) {
             it[Keys.PC_RECEIVER_PORT] = 5150
             it[Keys.PC_AUTO_CONNECT] = true
             it[Keys.PC_RUMBLE_ENABLED] = true
+            it[Keys.LAST_CONSOLES_IP] = ""
+            it[Keys.LAST_CONSOLES_NAME] = ""
+            it[Keys.LAST_CONSOLES_UDP_PORT] = 9090
+            it[Keys.LAST_CONSOLES_WS_PORT] = 8765
             it[Keys.SHOW_LIVE_TELEMETRY_HUD] = true
             it[Keys.BATTERY_SAVER_MODE] = true
         }

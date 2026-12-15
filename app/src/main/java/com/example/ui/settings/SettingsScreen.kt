@@ -67,6 +67,7 @@ import com.example.core.model.DefaultProfiles
 import com.example.core.model.PcConnectionState
 import com.example.core.model.RgbConfig
 import com.example.core.model.RgbEffectMode
+import com.example.data.network.consoles.ConsoleSConnectionState
 import com.example.ui.gamepad.GamepadViewModel
 import kotlinx.coroutines.launch
 
@@ -77,6 +78,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onOpenTvDialog: () -> Unit = {},
     onOpenPcDialog: () -> Unit = onOpenTvDialog,
+    onOpenConsoleSDialog: () -> Unit = onOpenTvDialog,
     onOpenProfilesDialog: () -> Unit = {},
     onNavigateToEditor: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -89,6 +91,8 @@ fun SettingsScreen(
     val latency by viewModel.latencyMs.collectAsState()
     val pcState by viewModel.pcConnectionState.collectAsState()
     val pcLatency by viewModel.pcLatencyMs.collectAsState()
+    val consoleSState by viewModel.consoleSConnectionState.collectAsState()
+    val consoleSPps by viewModel.consoleSPacketsPerSecond.collectAsState()
 
     var pcIp by remember(prefs.pcReceiverIp) { mutableStateOf(prefs.pcReceiverIp) }
     var pcPort by remember(prefs.pcReceiverPort) { mutableStateOf(prefs.pcReceiverPort.toString()) }
@@ -155,6 +159,39 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("btn_settings_open_pc")
                             ) {
                                 Text("Connect PC", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                        }
+
+                        Divider(color = Color(0xFF1E293B))
+
+                        // ConsoleS Hub Mode Tile
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("ConsoleS Hub Mode", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    text = when (val st = consoleSState) {
+                                        is ConsoleSConnectionState.Connected -> {
+                                            val hz = if (consoleSPps > 0) " • ${consoleSPps}Hz" else " • 60Hz ready"
+                                            "Connected to ${st.host.name} (${st.host.ipAddress})$hz"
+                                        }
+                                        is ConsoleSConnectionState.Connecting -> "Pairing with ${st.host.ipAddress}..."
+                                        is ConsoleSConnectionState.Error -> st.message
+                                        else -> "Control ConsoleS Android TV/tablet launcher over Wi-Fi"
+                                    },
+                                    color = if (consoleSState is ConsoleSConnectionState.Connected) Color(0xFF00A3FF) else Color(0xFF94A3B8),
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Button(
+                                onClick = onOpenConsoleSDialog,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00A3FF), contentColor = Color.Black),
+                                modifier = Modifier.testTag("btn_settings_open_consoles")
+                            ) {
+                                Text("ConsoleS", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             }
                         }
 

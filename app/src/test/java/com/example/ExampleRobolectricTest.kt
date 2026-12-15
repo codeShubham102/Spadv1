@@ -334,5 +334,182 @@ class ExampleRobolectricTest {
         assertNull(SpadPacketSerializer.parsePongPacket(ByteArray(4)))
         assertNull(SpadPacketSerializer.parseRumblePacket(ByteArray(3)))
     }
-}
 
+    @Test
+    fun consoles_dualshock_16bit_bitmask_and_json_schema() {
+        val protocol = com.example.data.network.consoles.ConsoleSProtocol
+
+        // Verify HELLO handshake JSON exact format
+        assertEquals("""{"type":"HELLO","client":"S!pad","version":"1.0"}""", protocol.HELLO_PACKET_JSON)
+
+        // Verify every individual DualShock button bit
+        assertEquals(0x0001, protocol.packDualShockBitmask(setOf(GamepadButton.A)))          // Cross
+        assertEquals(0x0002, protocol.packDualShockBitmask(setOf(GamepadButton.B)))          // Circle
+        assertEquals(0x0004, protocol.packDualShockBitmask(setOf(GamepadButton.X)))          // Square
+        assertEquals(0x0008, protocol.packDualShockBitmask(setOf(GamepadButton.Y)))          // Triangle
+        assertEquals(0x0010, protocol.packDualShockBitmask(setOf(GamepadButton.L1)))         // L1
+        assertEquals(0x0020, protocol.packDualShockBitmask(setOf(GamepadButton.R1)))         // R1
+        assertEquals(0x0040, protocol.packDualShockBitmask(setOf(GamepadButton.START)))      // Options / Start
+        assertEquals(0x0080, protocol.packDualShockBitmask(setOf(GamepadButton.SELECT)))     // Share / Select
+        assertEquals(0x0100, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_UP)))    // D-Pad Up
+        assertEquals(0x0200, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_DOWN)))  // D-Pad Down
+        assertEquals(0x0400, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_LEFT)))  // D-Pad Left
+        assertEquals(0x0800, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_RIGHT))) // D-Pad Right
+        assertEquals(0x1000, protocol.packDualShockBitmask(setOf(GamepadButton.GUIDE)))      // PS Home
+
+        // Verify combined buttons + analog sticks + triggers JSON payload
+        val state = SpadInputState(
+            pressedButtons = setOf(GamepadButton.A, GamepadButton.R1, GamepadButton.DPAD_UP, GamepadButton.GUIDE),
+            leftStick = StickPosition(0.75f, -0.50f),
+            rightStick = StickPosition(-0.25f, 1.0f),
+            leftTrigger = 0.40f,
+            rightTrigger = 0.95f
+        )
+        val json = JSONObject(protocol.buildInputJson(state))
+        assertEquals("INPUT", json.getString("type"))
+        assertEquals("SPAD", json.getString("source"))
+        assertEquals(0x0001 or 0x0020 or 0x0100 or 0x1000, json.getInt("buttons"))
+        assertEquals(0.75, json.getDouble("lx"), 0.001)
+        assertEquals(-0.50, json.getDouble("ly"), 0.001)
+        assertEquals(-0.25, json.getDouble("rx"), 0.001)
+        assertEquals(1.0, json.getDouble("ry"), 0.001)
+        assertEquals(0.40, json.getDouble("l2"), 0.001)
+        assertEquals(0.95, json.getDouble("r2"), 0.001)
+    }
+
+    @Test
+    fun consoles_qr_uri_and_manual_ip_pairing_parser() {
+        val connector = com.example.data.network.consoles.ConsoleSConnector
+
+        // 1. Full ConsoleS QR pairing URI
+        val qrHost = connector.parsePairingInput(
+            "consoles://pair?ip=192.168.1.42&udp=9090&ws=8765&name=Living%20Room%20TV"
+        )
+        assertNotNull(qrHost)
+        assertEquals("192.168.1.42", qrHost!!.ipAddress)
+        assertEquals(9090, qrHost.udpPort)
+        assertEquals(8765, qrHost.wsPort)
+        assertEquals("Living Room TV", qrHost.name)
+
+        // 2. Manual IP:PORT
+        val manualPortHost = connector.parsePairingInput("192.168.0.108:9191")
+        assertNotNull(manualPortHost)
+        assertEquals("192.168.0.108", manualPortHost!!.ipAddress)
+        assertEquals(9191, manualPortHost.udpPort)
+        assertEquals(8765, manualPortHost.wsPort)
+
+        // 3. Plain IP (defaults to UDP 9090, WS 8765)
+        val plainIpHost = connector.parsePairingInput("10.0.0.25")
+        assertNotNull(plainIpHost)
+        assertEquals("10.0.0.25", plainIpHost!!.ipAddress)
+        assertEquals(9090, plainIpHost.udpPort)
+        assertEquals(8765, plainIpHost.wsPort)
+
+        // 4. Invalid strings rejected cleanly
+        assertNull(connector.parsePairingInput(""))
+        assertNull(connector.parsePairingInput("consoles://pair?udp=9090"))
+        assertNull(connector.parsePairingInput("not a valid host"))
+        assertNull(connector.parsePairingInput("192.168.1.10:99999"))
+    }
+
+    @Test
+    fun consoles_connector_lifecycle_safety() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val consoleS = com.example.data.network.consoles.ConsoleSConnector(app)
+
+        assertEquals(
+            com.example.data.network.consoles.ConsoleSConnectionState.Disconnected,
+            consoleS.connectionState.value
+        )
+        assertNull(consoleS.discoveredHost.value)
+
+        // Safe discovery start/stop & close in Robolectric JVM
+        consoleS.startDiscovery()
+        consoleS.stopDiscovery()
+        consoleS.disconnect()
+        consoleS.close()
+    }
+
+    @Test
+    fun consoles_dual_screen_launch_intent_parser() {
+        // 1. Full Single-Phone Dual-Screen TV Mode intent from ConsoleS
+        val fullIntent = android.content.Intent().apply {
+            putExtra("AUTO_CONNECT_IP", "127.0.0.1")
+            putExtra("AUTO_CONNECT_PORT", 9090)
+            putExtra("AUTO_MODE", "CONSOLES")
+        }
+        val parsedFull = ConsoleSLaunchIntentParser.parse(fullIntent)
+        assertNotNull(parsedFull)
+        assertEquals("127.0.0.1", parsedFull!!.ip)
+        assertEquals(9090, parsedFull.port)
+        assertEquals("CONSOLES", parsedFull.mode)
+
+        // 2. AUTO_MODE only defaults cleanly to 127.0.0.1:9090
+        val modeOnlyIntent = android.content.Intent().apply {
+            putExtra("AUTO_MODE", "CONSOLES")
+        }
+        val parsedModeOnly = ConsoleSLaunchIntentParser.parse(modeOnlyIntent)
+        assertNotNull(parsedModeOnly)
+        assertEquals("127.0.0.1", parsedModeOnly!!.ip)
+        assertEquals(9090, parsedModeOnly.port)
+
+        // 3. Explicit IP + custom port without AUTO_MODE still triggers ConsoleS auto-connect
+        val ipOnlyIntent = android.content.Intent().apply {
+            putExtra("AUTO_CONNECT_IP", " 192.168.1.50 ")
+            putExtra("AUTO_CONNECT_PORT", 9191)
+        }
+        val parsedIpOnly = ConsoleSLaunchIntentParser.parse(ipOnlyIntent)
+        assertNotNull(parsedIpOnly)
+        assertEquals("192.168.1.50", parsedIpOnly!!.ip)
+        assertEquals(9191, parsedIpOnly.port)
+
+        // 4. Normal app launch intent without extras returns null
+        assertNull(ConsoleSLaunchIntentParser.parse(android.content.Intent()))
+        assertNull(ConsoleSLaunchIntentParser.parse(null))
+    }
+
+    @Test
+    fun dual_screen_consoles_viewmodel_auto_connect_and_exit_flow() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.ui.gamepad.GamepadViewModel(app)
+
+        // Start in default Xbox profile
+        val initialProfileId = vm.activeProfile.value.id
+        assertFalse(vm.isDualScreenConsoleSMode.value)
+
+        // Enter Single-Phone Dual-Screen ConsoleS Mode
+        vm.enterDualScreenConsoleSMode(ip = "127.0.0.1", port = 9090)
+
+        assertTrue(vm.isDualScreenConsoleSMode.value)
+        assertEquals("127.0.0.1", vm.dualScreenHostIp.value)
+        assertEquals(com.example.ui.gamepad.ConnectionTargetMode.CONSOLES, vm.activeTargetMode.value)
+        assertEquals(DefaultProfiles.CONSOLES_DUALSHOCK.id, vm.activeProfile.value.id)
+        assertFalse(vm.consoleSIsScanning.value)
+
+        // Exit Dual-Screen mode restores previous profile cleanly
+        vm.exitDualScreenConsoleSMode()
+
+        assertFalse(vm.isDualScreenConsoleSMode.value)
+        assertEquals(initialProfileId, vm.activeProfile.value.id)
+        assertEquals(
+            com.example.data.network.consoles.ConsoleSConnectionState.Disconnected,
+            vm.consoleSConnectionState.value
+        )
+    }
+
+    @Test
+    fun consoles_dualshock_profile_roundtrip_and_controls() {
+        val ds = DefaultProfiles.CONSOLES_DUALSHOCK
+        assertEquals("builtin_consoles_dualshock", ds.id)
+        assertTrue(ds.controls.any { it.type == com.example.core.model.ControlType.ACTION_CLUSTER })
+        assertTrue(ds.controls.any { it.type == com.example.core.model.ControlType.XBOX_GUIDE_BUTTON })
+        assertTrue(ds.controls.any { it.type == com.example.core.model.ControlType.L2_TRIGGER })
+        assertTrue(ds.controls.any { it.type == com.example.core.model.ControlType.R2_TRIGGER })
+
+        val serialized = ProfileRepositoryImpl.serializeProfile(ds)
+        val parsed = ProfileRepositoryImpl.parseProfileJson(serialized)
+        assertNotNull(parsed)
+        assertEquals(ds.name, parsed?.name)
+        assertEquals(ds.controls.size, parsed?.controls?.size)
+    }
+}

@@ -31,6 +31,30 @@ class HapticFeedbackManager(context: Context) {
         }
     }
 
+    /**
+     * Triggers an ultra-crisp tactile snap for ConsoleS DualShock button presses.
+     */
+    fun performCrispConsoleSHaptic(config: HapticConfig) {
+        if (!config.isEnabled || vibrator == null || !vibrator.hasVibrator()) return
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val effect = if (config.strengthPercent >= 0.85f) {
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                } else {
+                    VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+                }
+                vibrator.vibrate(effect)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val amplitude = (config.strengthPercent.coerceIn(0.25f, 1.0f) * 255).toInt().coerceIn(40, 255)
+                vibrator.vibrate(VibrationEffect.createOneShot(14L, amplitude))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(14L)
+            }
+        } catch (_: Exception) {}
+    }
+
     fun performHeavyHaptic(config: HapticConfig) {
         if (!config.isEnabled || vibrator == null || !vibrator.hasVibrator()) return
 

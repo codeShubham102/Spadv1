@@ -82,6 +82,9 @@ class ProfileRepositoryImpl(
             if (getProfileById(DefaultProfiles.XBOX.id) == null) {
                 saveProfile(DefaultProfiles.XBOX)
             }
+            if (getProfileById(DefaultProfiles.CONSOLES_DUALSHOCK.id) == null) {
+                saveProfile(DefaultProfiles.CONSOLES_DUALSHOCK)
+            }
         }
     }
 

@@ -36,10 +36,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
@@ -80,19 +82,25 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.model.ControlType
+import com.example.core.model.DefaultProfiles
 import com.example.core.model.GamepadButton
 import com.example.core.model.PcConnectionState
 import com.example.core.model.TvConnectionState
 import com.example.core.rgb.RgbColorEngine
+import com.example.data.network.consoles.ConsoleSConnectionState
 import com.example.ui.gamepad.components.ActionButtonCluster
 import com.example.ui.gamepad.components.AnalogStickComponent
 import com.example.ui.gamepad.components.BackgroundRenderer
 import com.example.ui.gamepad.components.BumperComponent
 import com.example.ui.gamepad.components.DpadComponent
+import com.example.ui.gamepad.components.DualScreenConsoleSStatusPill
 import com.example.ui.gamepad.components.StickClickButton
 import com.example.ui.gamepad.components.SystemMenuButton
+import com.example.ui.gamepad.components.TopConnectionSelectorOverlay
 import com.example.ui.gamepad.components.TriggerComponent
 import com.example.ui.gamepad.components.XboxGuideButton
+import com.example.ui.tv.ConsoleSManualPairDialog
+import com.example.ui.tv.ConsoleSQrScannerDialog
 
 @Composable
 fun GamepadScreen(
@@ -102,6 +110,7 @@ fun GamepadScreen(
     onOpenTvDialog: () -> Unit,
     onOpenProfilesDialog: () -> Unit,
     onOpenPcDialog: () -> Unit = onOpenTvDialog,
+    onOpenConsoleSDialog: () -> Unit = onOpenTvDialog,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -111,6 +120,13 @@ fun GamepadScreen(
     val pcState by viewModel.pcConnectionState.collectAsState()
     val pcLatency by viewModel.pcLatencyMs.collectAsState()
     val pcPps by viewModel.pcPacketsPerSecond.collectAsState()
+    val consoleSState by viewModel.consoleSConnectionState.collectAsState()
+    val consoleSPps by viewModel.consoleSPacketsPerSecond.collectAsState()
+    val discoveredConsoleSHost by viewModel.consoleSDiscoveredHost.collectAsState()
+    val isScanningConsoleS by viewModel.consoleSIsScanning.collectAsState()
+    val isDualScreenConsoleSMode by viewModel.isDualScreenConsoleSMode.collectAsState()
+    val dualScreenHostIp by viewModel.dualScreenHostIp.collectAsState()
+    val activeTargetMode by viewModel.activeTargetMode.collectAsState()
     val prefs by viewModel.preferencesFlow.collectAsState()
     val rgbProgress by viewModel.rgbProgress.collectAsState()
     val btState by viewModel.bluetoothState.collectAsState()
@@ -175,9 +191,14 @@ fun GamepadScreen(
     }
 
     val isXboxProfile = profile.id == "builtin_xbox" || profile.name.contains("Xbox", ignoreCase = true)
+    val isDualShockProfile = profile.id == DefaultProfiles.CONSOLES_DUALSHOCK.id ||
+        profile.name.contains("DualShock", ignoreCase = true) ||
+        profile.name.contains("PlayStation", ignoreCase = true)
 
     var isSettingsMenuOpen by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
+    var showConsoleSQrScanner by remember { mutableStateOf(false) }
+    var showConsoleSManualDialog by remember { mutableStateOf(false) }
 
     val globalRgbColor = if (profile.rgbConfig.isEnabled) {
         RgbColorEngine.getAnimatedColor(
@@ -282,13 +303,14 @@ fun GamepadScreen(
                             ActionButtonCluster(
                                 sizeDp = scaledSize,
                                 rgbGlowColor = controlRgb,
+                                usePlayStationSymbols = isDualShockProfile,
                                 onButtonStateChanged = { b, pressed -> viewModel.onButtonPressed(b, pressed) }
                             )
                         }
 
                         ControlType.L1_BUTTON -> {
                             BumperComponent(
-                                label = "LB",
+                                label = if (isDualShockProfile) "L1" else "LB",
                                 button = GamepadButton.L1,
                                 accentColor = RgbColorEngine.parseColorHex(control.colorHex),
                                 rgbGlowColor = controlRgb,
@@ -299,7 +321,7 @@ fun GamepadScreen(
 
                         ControlType.R1_BUTTON -> {
                             BumperComponent(
-                                label = "RB",
+                                label = if (isDualShockProfile) "R1" else "RB",
                                 button = GamepadButton.R1,
                                 accentColor = RgbColorEngine.parseColorHex(control.colorHex),
                                 rgbGlowColor = controlRgb,
@@ -310,7 +332,7 @@ fun GamepadScreen(
 
                         ControlType.L2_TRIGGER -> {
                             TriggerComponent(
-                                label = "LT",
+                                label = if (isDualShockProfile) "L2" else "LT",
                                 accentColor = RgbColorEngine.parseColorHex(control.colorHex),
                                 rgbGlowColor = controlRgb,
                                 sizeDp = scaledSize,
@@ -321,7 +343,7 @@ fun GamepadScreen(
 
                         ControlType.R2_TRIGGER -> {
                             TriggerComponent(
-                                label = "RT",
+                                label = if (isDualShockProfile) "R2" else "RT",
                                 accentColor = RgbColorEngine.parseColorHex(control.colorHex),
                                 rgbGlowColor = controlRgb,
                                 sizeDp = scaledSize,
@@ -332,7 +354,7 @@ fun GamepadScreen(
 
                         ControlType.SELECT_BUTTON -> {
                             SystemMenuButton(
-                                label = "VIEW",
+                                label = if (isDualShockProfile) "SHARE" else "VIEW",
                                 button = GamepadButton.SELECT,
                                 accentColor = RgbColorEngine.parseColorHex(control.colorHex),
                                 rgbGlowColor = controlRgb,
@@ -343,7 +365,7 @@ fun GamepadScreen(
 
                         ControlType.START_BUTTON -> {
                             SystemMenuButton(
-                                label = "MENU",
+                                label = if (isDualShockProfile) "OPTIONS" else "MENU",
                                 button = GamepadButton.START,
                                 accentColor = RgbColorEngine.parseColorHex(control.colorHex),
                                 rgbGlowColor = controlRgb,
@@ -388,6 +410,7 @@ fun GamepadScreen(
                                 rgbGlowColor = controlRgb,
                                 isXbox = isXboxProfile,
                                 isPcConnected = pcState is PcConnectionState.Connected,
+                                isConsoleSConnected = consoleSState is ConsoleSConnectionState.Connected,
                                 isTvConnected = tvState is TvConnectionState.Connected || btState is BluetoothControllerState.Connected,
                                 onClick = { isSettingsMenuOpen = true }
                             )
@@ -413,76 +436,66 @@ fun GamepadScreen(
                         rgbGlowColor = if (isXboxProfile) Color(0xFF00FF66) else Color(0xFF00F0FF),
                         isXbox = isXboxProfile,
                         isPcConnected = pcState is PcConnectionState.Connected,
+                        isConsoleSConnected = consoleSState is ConsoleSConnectionState.Connected,
                         isTvConnected = tvState is TvConnectionState.Connected || btState is BluetoothControllerState.Connected,
                         onClick = { isSettingsMenuOpen = true }
                     )
                 }
             }
 
-            // 3b. LIVE CONNECTION TELEMETRY HUD PILL (Top-Center, One-Tap to open PC & TV Connection Hub)
-            if (prefs.showLiveTelemetryHud) {
-                val isPcLive = pcState is PcConnectionState.Connected
-                val isBtLive = btState is BluetoothControllerState.Connected
-                val isTvLive = tvState is TvConnectionState.Connected
-
-                val hudDotColor = when {
-                    isPcLive -> Color(0xFF00F0FF)
-                    isBtLive -> Color(0xFF00FF66)
-                    isTvLive -> Color(0xFFBD00FF)
-                    pcState is PcConnectionState.Connecting -> Color(0xFFFFD600)
-                    else -> Color(0xFF64748B)
-                }
-                val hudText = when {
-                    isPcLive -> {
-                        val st = pcState as PcConnectionState.Connected
-                        val ppsSuffix = if (pcPps > 0) " • ${pcPps}Hz" else ""
-                        "PC: ${st.pcName} • ${pcLatency}ms$ppsSuffix"
-                    }
-                    isBtLive -> {
-                        val st = btState as BluetoothControllerState.Connected
-                        "BT: ${st.deviceName}"
-                    }
-                    isTvLive -> "TV Wi-Fi • ${latency}ms"
-                    pcState is PcConnectionState.Connecting -> "Connecting to PC..."
-                    else -> "Connect PC / TV"
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xCC090E1A),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isPcLive || isBtLive || isTvLive) hudDotColor.copy(alpha = 0.7f) else Color(0xFF1E293B)
-                    ),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 8.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable {
-                            if (isBtLive || isTvLive) onOpenTvDialog() else onOpenPcDialog()
+            // 3b. DUAL-SCREEN CONSOLES STATUS PILL OR TOP CONNECTION SELECTOR BAR
+            if (isDualScreenConsoleSMode) {
+                DualScreenConsoleSStatusPill(
+                    hostIp = dualScreenHostIp,
+                    consoleSState = consoleSState,
+                    pps = consoleSPps,
+                    onDisconnect = {
+                        viewModel.exitDualScreenConsoleSMode()
+                        Toast.makeText(context, "Exited Dual-Screen ConsoleS Mode", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            } else if (prefs.showLiveTelemetryHud) {
+                TopConnectionSelectorOverlay(
+                    activeTargetMode = activeTargetMode,
+                    pcState = pcState,
+                    pcLatencyMs = pcLatency,
+                    btState = btState,
+                    tvState = tvState,
+                    tvLatencyMs = latency,
+                    consoleSState = consoleSState,
+                    consoleSPps = consoleSPps,
+                    discoveredConsoleSHost = discoveredConsoleSHost,
+                    isScanningConsoleS = isScanningConsoleS,
+                    onSelectPc = {
+                        viewModel.selectTargetMode(ConnectionTargetMode.PC)
+                        onOpenPcDialog()
+                    },
+                    onSelectTv = {
+                        viewModel.selectTargetMode(ConnectionTargetMode.SAMSUNG_TV)
+                        onOpenTvDialog()
+                    },
+                    onSelectConsoleS = {
+                        val wasAlreadyConsoleS = activeTargetMode == ConnectionTargetMode.CONSOLES
+                        viewModel.selectTargetMode(ConnectionTargetMode.CONSOLES)
+                        if (wasAlreadyConsoleS || consoleSState is ConsoleSConnectionState.Connected) {
+                            onOpenConsoleSDialog()
                         }
-                        .testTag("hud_connection_pill")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(hudDotColor)
-                        )
-                        Text(
-                            text = hudText,
-                            color = if (isPcLive || isBtLive || isTvLive) Color.White else Color(0xFF94A3B8),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
+                    },
+                    onQuickConnectConsoleS = { host ->
+                        viewModel.connectToConsoleS(host)
+                        Toast.makeText(context, "Connecting to ConsoleS (${host.ipAddress})...", Toast.LENGTH_SHORT).show()
+                    },
+                    onScanConsoleSQr = {
+                        viewModel.selectTargetMode(ConnectionTargetMode.CONSOLES)
+                        showConsoleSQrScanner = true
+                    },
+                    onManualConsoleSIp = {
+                        viewModel.selectTargetMode(ConnectionTargetMode.CONSOLES)
+                        showConsoleSManualDialog = true
+                    },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             }
         }
 
@@ -760,6 +773,125 @@ fun GamepadScreen(
                                                 modifier = Modifier.weight(0.8f)
                                             ) {
                                                 Text("Quick Link", fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // SECTION 1.7: CONSOLES HUB MODE (WI-FI LAUNCHER UDP 9090)
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF0A1B33)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (consoleSState is ConsoleSConnectionState.Connected) Color(0xFF00A3FF) else Color(0xFF1E3A5F),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CastConnected,
+                                                contentDescription = null,
+                                                tint = Color(0xFF00A3FF),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "CONSOLES HUB MODE",
+                                                color = Color(0xFF00A3FF),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Surface(
+                                            color = when (consoleSState) {
+                                                is ConsoleSConnectionState.Connected -> Color(0xFF07284A)
+                                                is ConsoleSConnectionState.Connecting -> Color(0xFF281F0B)
+                                                else -> Color(0xFF1E293B)
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                when (consoleSState) {
+                                                    is ConsoleSConnectionState.Connected -> Color(0xFF00A3FF)
+                                                    is ConsoleSConnectionState.Connecting -> Color(0xFFFFD600)
+                                                    else -> Color(0xFF334155)
+                                                }
+                                            )
+                                        ) {
+                                            Text(
+                                                text = when (val st = consoleSState) {
+                                                    is ConsoleSConnectionState.Connected -> "${st.host.name} (${st.host.ipAddress})"
+                                                    is ConsoleSConnectionState.Connecting -> "Pairing..."
+                                                    else -> "ConsoleS Offline"
+                                                },
+                                                color = when (consoleSState) {
+                                                    is ConsoleSConnectionState.Connected -> Color(0xFF00A3FF)
+                                                    is ConsoleSConnectionState.Connecting -> Color(0xFFFFD600)
+                                                    else -> Color(0xFF94A3B8)
+                                                },
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                isSettingsMenuOpen = false
+                                                viewModel.selectTargetMode(ConnectionTargetMode.CONSOLES)
+                                                onOpenConsoleSDialog()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00A3FF), contentColor = Color.Black),
+                                            modifier = Modifier.weight(1f).testTag("btn_menu_connect_consoles")
+                                        ) {
+                                            Icon(Icons.Default.CastConnected, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("ConsoleS Hub", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+
+                                        if (consoleSState is ConsoleSConnectionState.Connected) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.disconnectConsoleS() },
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF5252)),
+                                                border = BorderStroke(1.dp, Color(0xFFFF5252)),
+                                                modifier = Modifier.weight(0.8f)
+                                            ) {
+                                                Text("Disconnect", fontSize = 12.sp)
+                                            }
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    isSettingsMenuOpen = false
+                                                    viewModel.selectTargetMode(ConnectionTargetMode.CONSOLES)
+                                                    showConsoleSQrScanner = true
+                                                },
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF00A3FF)),
+                                                border = BorderStroke(1.dp, Color(0xFF00A3FF)),
+                                                modifier = Modifier.weight(0.8f)
+                                            ) {
+                                                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Scan QR", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -1090,6 +1222,42 @@ fun GamepadScreen(
                 shape = RoundedCornerShape(16.dp)
             )
         }
+
+        if (showConsoleSQrScanner) {
+            ConsoleSQrScannerDialog(
+                onHostScanned = { host ->
+                    showConsoleSQrScanner = false
+                    viewModel.connectToConsoleS(host)
+                    Toast.makeText(context, "Paired with ConsoleS (${host.ipAddress})", Toast.LENGTH_SHORT).show()
+                },
+                onSwitchToManual = {
+                    showConsoleSQrScanner = false
+                    showConsoleSManualDialog = true
+                },
+                onDismiss = { showConsoleSQrScanner = false }
+            )
+        }
+
+        if (showConsoleSManualDialog) {
+            val savedManual = if (prefs.lastConsoleSIp.isNotBlank()) {
+                "${prefs.lastConsoleSIp}:${prefs.lastConsoleSUdpPort}"
+            } else {
+                ""
+            }
+            ConsoleSManualPairDialog(
+                initialInput = savedManual,
+                onConnect = { host ->
+                    showConsoleSManualDialog = false
+                    viewModel.connectToConsoleS(host)
+                    Toast.makeText(context, "Connecting to ConsoleS (${host.ipAddress})...", Toast.LENGTH_SHORT).show()
+                },
+                onOpenQrScanner = {
+                    showConsoleSManualDialog = false
+                    showConsoleSQrScanner = true
+                },
+                onDismiss = { showConsoleSManualDialog = false }
+            )
+        }
     }
 }
 
@@ -1105,6 +1273,7 @@ fun CircleSettingsButton(
     rgbGlowColor: Color,
     isXbox: Boolean,
     isPcConnected: Boolean = false,
+    isConsoleSConnected: Boolean = false,
     isTvConnected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1120,7 +1289,12 @@ fun CircleSettingsButton(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         rgbGlowColor,
-                        if (isPcConnected) Color(0xFF00F0FF) else if (isXbox) Color(0xFF107C10) else Color(0xFFBD00FF)
+                        when {
+                            isConsoleSConnected -> Color(0xFF00A3FF)
+                            isPcConnected -> Color(0xFF00F0FF)
+                            isXbox -> Color(0xFF107C10)
+                            else -> Color(0xFFBD00FF)
+                        }
                     )
                 ),
                 shape = CircleShape
@@ -1135,11 +1309,16 @@ fun CircleSettingsButton(
             Icon(
                 imageVector = Icons.Default.Settings,
                 contentDescription = "Open Settings & Controls Menu",
-                tint = if (isPcConnected) Color(0xFF00F0FF) else if (isXbox) Color(0xFF00FF66) else rgbGlowColor,
+                tint = when {
+                    isConsoleSConnected -> Color(0xFF00A3FF)
+                    isPcConnected -> Color(0xFF00F0FF)
+                    isXbox -> Color(0xFF00FF66)
+                    else -> rgbGlowColor
+                },
                 modifier = Modifier.size((sizeDp.value * 0.48f).coerceAtLeast(18f).dp)
             )
 
-            // Live connection indicator dot (Cyan = PC Wi-Fi, Green = BT/TV, Slate = Offline)
+            // Live connection indicator dot (Electric Blue = ConsoleS, Cyan = PC Wi-Fi, Green = BT/TV, Slate = Offline)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -1147,6 +1326,7 @@ fun CircleSettingsButton(
                     .size((sizeDp.value * 0.22f).coerceIn(7f, 12f).dp)
                     .background(
                         color = when {
+                            isConsoleSConnected -> Color(0xFF00A3FF)
                             isPcConnected -> Color(0xFF00F0FF)
                             isTvConnected -> Color(0xFF00FF66)
                             else -> Color(0xFF64748B)

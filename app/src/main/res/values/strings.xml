@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">S!pad</string>
+    <string name="consoles_mode_label">ConsoleS</string>
+    <string name="consoles_hub_title">ConsoleS Hub Mode</string>
+    <string name="consoles_scan_qr">Scan ConsoleS QR</string>
+    <string name="consoles_manual_ip">Manual IP</string>
+    <string name="consoles_found_banner">ConsoleS Found (%1$s) — Tap to Connect</string>
+    <string name="consoles_camera_permission_rationale">Camera permission is needed to scan the ConsoleS pairing QR code on your TV or tablet.</string>
 </resources>

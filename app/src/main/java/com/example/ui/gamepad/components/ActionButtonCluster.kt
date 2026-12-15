@@ -32,6 +32,7 @@ import com.example.core.model.GamepadButton
 fun ActionButtonCluster(
     sizeDp: Float = 145f,
     rgbGlowColor: Color,
+    usePlayStationSymbols: Boolean = false,
     onButtonStateChanged: (GamepadButton, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -44,44 +45,44 @@ fun ActionButtonCluster(
             .testTag("action_buttons_cluster"),
         contentAlignment = Alignment.Center
     ) {
-        // Y Button (Top) - Iconic Xbox Amber Gold
+        // Top Button: Y (Xbox Gold) or Triangle (DualShock Emerald)
         ActionButton(
-            label = "Y",
+            label = if (usePlayStationSymbols) "△" else "Y",
             button = GamepadButton.Y,
-            accentColor = Color(0xFFFFB900),
+            accentColor = if (usePlayStationSymbols) Color(0xFF00E5B0) else Color(0xFFFFB900),
             glowColor = rgbGlowColor,
             sizeDp = buttonSize,
             onStateChanged = onButtonStateChanged,
             modifier = Modifier.offset(y = (-offsetDistance).dp)
         )
 
-        // A Button (Bottom) - Iconic Xbox Emerald Green
+        // Bottom Button: A (Xbox Green) or Cross (DualShock Electric Blue)
         ActionButton(
-            label = "A",
+            label = if (usePlayStationSymbols) "✕" else "A",
             button = GamepadButton.A,
-            accentColor = Color(0xFF10E040),
+            accentColor = if (usePlayStationSymbols) Color(0xFF4D9EFF) else Color(0xFF10E040),
             glowColor = rgbGlowColor,
             sizeDp = buttonSize,
             onStateChanged = onButtonStateChanged,
             modifier = Modifier.offset(y = offsetDistance.dp)
         )
 
-        // X Button (Left) - Iconic Xbox Azure/Sapphire Blue
+        // Left Button: X (Xbox Blue) or Square (DualShock Magenta/Pink)
         ActionButton(
-            label = "X",
+            label = if (usePlayStationSymbols) "□" else "X",
             button = GamepadButton.X,
-            accentColor = Color(0xFF00A4EF),
+            accentColor = if (usePlayStationSymbols) Color(0xFFFF66B2) else Color(0xFF00A4EF),
             glowColor = rgbGlowColor,
             sizeDp = buttonSize,
             onStateChanged = onButtonStateChanged,
             modifier = Modifier.offset(x = (-offsetDistance).dp)
         )
 
-        // B Button (Right) - Iconic Xbox Crimson Red
+        // Right Button: B (Xbox Crimson) or Circle (DualShock Coral Red)
         ActionButton(
-            label = "B",
+            label = if (usePlayStationSymbols) "○" else "B",
             button = GamepadButton.B,
-            accentColor = Color(0xFFFF1744),
+            accentColor = if (usePlayStationSymbols) Color(0xFFFF4D6D) else Color(0xFFFF1744),
             glowColor = rgbGlowColor,
             sizeDp = buttonSize,
             onStateChanged = onButtonStateChanged,

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Refresh
@@ -79,6 +80,7 @@ import com.example.core.model.DiscoveredTv
 import com.example.core.model.PcConnectionState
 import com.example.core.model.TvConnectionState
 import com.example.data.bluetooth.BluetoothControllerState
+import com.example.data.network.consoles.ConsoleSConnectionState
 import com.example.data.network.samsung.TvDiscoveryService
 import com.example.ui.gamepad.GamepadViewModel
 import kotlinx.coroutines.launch
@@ -86,8 +88,9 @@ import kotlinx.coroutines.launch
 /**
  * Unified Connection Hub supporting:
  * - Tab 0: PC Wi-Fi Gaming (Auto-Discovery + Low-Latency UDP + Rumble)
- * - Tab 1: Bluetooth Gamepad (Samsung TV Xbox App / Gaming Hub / PC Bluetooth)
- * - Tab 2: Samsung Smart TV Wi-Fi Remote
+ * - Tab 1: ConsoleS Hub Mode (Zero-Config NSD + QR/IP Pairing + 60Hz UDP Port 9090)
+ * - Tab 2: Bluetooth Gamepad (Samsung TV Xbox App / Gaming Hub / PC Bluetooth)
+ * - Tab 3: Samsung Smart TV Wi-Fi Remote
  */
 @Composable
 fun TvConnectDialog(
@@ -103,11 +106,13 @@ fun TvConnectDialog(
     val tvState by viewModel.tvConnectionState.collectAsState()
     val tvLatencyMs by viewModel.latencyMs.collectAsState()
     val pcState by viewModel.pcConnectionState.collectAsState()
+    val consoleSState by viewModel.consoleSConnectionState.collectAsState()
     val prefs by viewModel.preferencesFlow.collectAsState()
     val btState by viewModel.bluetoothState.collectAsState()
 
     var manualIp by remember(prefs.lastTvIp) { mutableStateOf(prefs.lastTvIp) }
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var showConsoleSQrScanner by remember { mutableStateOf(false) }
 
     val bluetoothPermissions = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -158,12 +163,15 @@ fun TvConnectDialog(
         }
     }
 
-    // Trigger Bluetooth setup when user opens the Bluetooth tab
+    // Trigger discovery / Bluetooth setup when user switches tabs
     LaunchedEffect(selectedTab) {
         if (selectedTab == 1) {
-            requestBluetoothAndStart()
+            viewModel.startConsoleSDiscovery()
         }
         if (selectedTab == 2) {
+            requestBluetoothAndStart()
+        }
+        if (selectedTab == 3) {
             if (prefs.lastTvIp.isNotBlank()) {
                 discoveryService.seedSavedTv(prefs.lastTvIp, prefs.lastTvName)
             }
@@ -173,7 +181,7 @@ fun TvConnectDialog(
 
     // Auto-launch Bluetooth turn-on prompt if Bluetooth is switched off while on Bluetooth tab
     LaunchedEffect(btState, selectedTab) {
-        if (selectedTab == 1 && btState is BluetoothControllerState.BluetoothDisabledOnDevice) {
+        if (selectedTab == 2 && btState is BluetoothControllerState.BluetoothDisabledOnDevice) {
             try {
                 enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
             } catch (_: Exception) {}
@@ -186,13 +194,14 @@ fun TvConnectDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.84f)
+                .fillMaxWidth(0.86f)
                 .fillMaxHeight(0.92f)
                 .border(
                     width = 1.5.dp,
                     color = when (selectedTab) {
                         0 -> Color(0xFF00F0FF)
-                        1 -> Color(0xFF00FF66)
+                        1 -> Color(0xFF00A3FF)
+                        2 -> Color(0xFF00FF66)
                         else -> Color(0xFFBD00FF)
                     },
                     shape = RoundedCornerShape(20.dp)
@@ -217,13 +226,15 @@ fun TvConnectDialog(
                         Icon(
                             imageVector = when (selectedTab) {
                                 0 -> Icons.Default.Computer
-                                1 -> Icons.Default.SportsEsports
+                                1 -> Icons.Default.CastConnected
+                                2 -> Icons.Default.SportsEsports
                                 else -> Icons.Default.Tv
                             },
                             contentDescription = "Connection Hub",
                             tint = when (selectedTab) {
                                 0 -> Color(0xFF00F0FF)
-                                1 -> Color(0xFF00FF66)
+                                1 -> Color(0xFF00A3FF)
+                                2 -> Color(0xFF00FF66)
                                 else -> Color(0xFFBD00FF)
                             },
                             modifier = Modifier.size(22.dp)
@@ -231,13 +242,13 @@ fun TvConnectDialog(
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "PC & TV Connection Hub",
+                                text = "PC, ConsoleS & TV Hub",
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 16.sp
                             )
                             Text(
-                                text = "Connect to Windows/Mac/Linux PC via Wi-Fi, or Samsung TV via Bluetooth / Wi-Fi",
+                                text = "Connect to PC Wi-Fi, ConsoleS Launcher (UDP 9090), or Samsung TV (BT / Wi-Fi)",
                                 color = Color(0xFF94A3B8),
                                 fontSize = 10.sp
                             )
@@ -257,7 +268,7 @@ fun TvConnectDialog(
 
                 Spacer(Modifier.height(10.dp))
 
-                // 3-Tab Switcher: PC Wi-Fi | BT Gamepad | TV Wi-Fi
+                // 4-Tab Switcher: PC Wi-Fi | ConsoleS | BT Gamepad | TV Wi-Fi
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -277,23 +288,33 @@ fun TvConnectDialog(
                         modifier = Modifier.weight(1f)
                     )
                     HubTabButton(
-                        label = "BT Xbox / TV",
-                        icon = Icons.Default.Bluetooth,
+                        label = "ConsoleS",
+                        icon = Icons.Default.CastConnected,
                         isSelected = selectedTab == 1,
-                        isConnectedDot = btState is BluetoothControllerState.Connected,
-                        accentColor = Color(0xFF00FF66),
-                        testTag = "tab_bt_gamepad",
+                        isConnectedDot = consoleSState is ConsoleSConnectionState.Connected,
+                        accentColor = Color(0xFF00A3FF),
+                        testTag = "tab_consoles_hub",
                         onClick = { selectedTab = 1 },
                         modifier = Modifier.weight(1f)
                     )
                     HubTabButton(
-                        label = "TV Wi-Fi Remote",
-                        icon = Icons.Default.Tv,
+                        label = "BT Xbox/TV",
+                        icon = Icons.Default.Bluetooth,
                         isSelected = selectedTab == 2,
+                        isConnectedDot = btState is BluetoothControllerState.Connected,
+                        accentColor = Color(0xFF00FF66),
+                        testTag = "tab_bt_gamepad",
+                        onClick = { selectedTab = 2 },
+                        modifier = Modifier.weight(1f)
+                    )
+                    HubTabButton(
+                        label = "TV Remote",
+                        icon = Icons.Default.Tv,
+                        isSelected = selectedTab == 3,
                         isConnectedDot = tvState is TvConnectionState.Connected,
                         accentColor = Color(0xFFBD00FF),
                         testTag = "tab_tv_wifi",
-                        onClick = { selectedTab = 2 },
+                        onClick = { selectedTab = 3 },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -314,7 +335,14 @@ fun TvConnectDialog(
                         }
 
                         1 -> {
-                            // TAB 1: BLUETOOTH CONTROLLER MODE (SAMSUNG TV XBOX APP & PC BLUETOOTH)
+                            ConsoleSConnectTab(
+                                viewModel = viewModel,
+                                onOpenQrScanner = { showConsoleSQrScanner = true }
+                            )
+                        }
+
+                        2 -> {
+                            // TAB 2: BLUETOOTH CONTROLLER MODE (SAMSUNG TV XBOX APP & PC BLUETOOTH)
                             BluetoothGamepadTabContent(
                                 viewModel = viewModel,
                                 btState = btState,
@@ -342,7 +370,7 @@ fun TvConnectDialog(
                         }
 
                         else -> {
-                            // TAB 2: WI-FI SMART TV REMOTE
+                            // TAB 3: WI-FI SMART TV REMOTE
                             SamsungTvWifiTabContent(
                                 tvState = tvState,
                                 latencyMs = tvLatencyMs,
@@ -362,6 +390,21 @@ fun TvConnectDialog(
                 }
             }
         }
+    }
+
+    if (showConsoleSQrScanner) {
+        ConsoleSQrScannerDialog(
+            onHostScanned = { host ->
+                showConsoleSQrScanner = false
+                viewModel.connectToConsoleS(host)
+            },
+            onSwitchToManual = {
+                showConsoleSQrScanner = false
+            },
+            onDismiss = {
+                showConsoleSQrScanner = false
+            }
+        )
     }
 }
 
