@@ -5,6 +5,9 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,17 +25,24 @@ jobs:
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v3
 
-    - name: Generate Missing debug.keystore
+    - name: Prepare debug.keystore
       run: |
-        keytool -genkey -v \
-          -keystore debug.keystore \
-          -alias androiddebugkey \
-          -keyalg RSA \
-          -keysize 2048 \
-          -validity 10000 \
-          -storepass android \
-          -keypass android \
-          -dname "CN=Android Debug,O=Android,C=US"
+        if [ -f "debug.keystore" ]; then
+          echo "Using existing debug.keystore"
+        elif [ -f "debug.keystore.base64" ]; then
+          tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+          echo "Decoded debug.keystore from debug.keystore.base64"
+        else
+          keytool -genkey -v \
+            -keystore debug.keystore \
+            -alias androiddebugkey \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass android \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US"
+        fi
 
     - name: Build APK
       run: |
@@ -43,10 +53,46 @@ jobs:
           gradle assembleDebug --no-daemon
         fi
 
-    - name: Upload Debug APK
+    - name: Prepare Release APK
+      if: success()
+      run: |
+        APK_FILE=$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" | head -n 1)
+        if [ -z "$APK_FILE" ]; then
+          echo "Error: APK file not found!"
+          exit 1
+        fi
+        cp "$APK_FILE" Spad-latest.apk
+
+    - name: Upload Debug APK Artifact
       if: success()
       uses: actions/upload-artifact@v4
       with:
         name: Spad-Debug-APK
-        path: app/build/outputs/apk/debug/*.apk
+        path: Spad-latest.apk
 
+    - name: Update latest release tag
+      if: success()
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+        git tag -f latest "${{ github.sha }}"
+        git push -f origin latest
+
+    - name: Publish APK to GitHub Releases
+      if: success()
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: latest
+        name: "S!pad Latest APK"
+        body: |
+          ### 📱 Direct Android APK Download
+          Download **`Spad-latest.apk`** from **Assets** below and install it on your Android phone or tablet.
+
+          - **Branch:** `main`
+          - **Commit:** `${{ github.sha }}`
+          - **Auto-updated** after every build on `main`
+        draft: false
+        prerelease: false
+        make_latest: true
+        files: |
+          Spad-latest.apk
