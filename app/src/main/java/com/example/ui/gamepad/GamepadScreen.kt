@@ -190,6 +190,17 @@ fun GamepadScreen(
         }
     }
 
+    // Auto-discover ConsoleS over Wi-Fi (UDP 9090 broadcast + NSD) while idle; stop once connected
+    LaunchedEffect(isDualScreenConsoleSMode, consoleSState, pcState) {
+        val isAnyWifiConnected = consoleSState is ConsoleSConnectionState.Connected ||
+            pcState is PcConnectionState.Connected
+        if (!isDualScreenConsoleSMode && !isAnyWifiConnected && consoleSState !is ConsoleSConnectionState.Connecting) {
+            viewModel.startConsoleSDiscovery()
+        } else {
+            viewModel.stopConsoleSDiscovery()
+        }
+    }
+
     val isXboxProfile = profile.id == "builtin_xbox" || profile.name.contains("Xbox", ignoreCase = true)
     val isDualShockProfile = profile.id == DefaultProfiles.CONSOLES_DUALSHOCK.id ||
         profile.name.contains("DualShock", ignoreCase = true) ||
@@ -476,11 +487,8 @@ fun GamepadScreen(
                         onOpenTvDialog()
                     },
                     onSelectConsoleS = {
-                        val wasAlreadyConsoleS = activeTargetMode == ConnectionTargetMode.CONSOLES
                         viewModel.selectTargetMode(ConnectionTargetMode.CONSOLES)
-                        if (wasAlreadyConsoleS || consoleSState is ConsoleSConnectionState.Connected) {
-                            onOpenConsoleSDialog()
-                        }
+                        onOpenConsoleSDialog()
                     },
                     onQuickConnectConsoleS = { host ->
                         viewModel.connectToConsoleS(host)

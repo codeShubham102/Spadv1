@@ -42,19 +42,22 @@ data class ConsoleSLaunchExtras(
 )
 
 object ConsoleSLaunchIntentParser {
+    const val ACTION_CONTROLLER = "com.shubhamkumar.spad.ACTION_CONTROLLER"
+
     fun parse(intent: Intent?): ConsoleSLaunchExtras? {
         if (intent == null) return null
         val autoIp = intent.getStringExtra("AUTO_CONNECT_IP")
         val autoPort = intent.getIntExtra("AUTO_CONNECT_PORT", 9090)
         val autoMode = intent.getStringExtra("AUTO_MODE")
+        val isControllerAction = intent.action == ACTION_CONTROLLER
 
-        if (autoMode == "CONSOLES" || !autoIp.isNullOrBlank()) {
+        if (isControllerAction || autoMode.equals("CONSOLES", ignoreCase = true) || !autoIp.isNullOrBlank()) {
             val targetIp = autoIp?.trim().takeUnless { it.isNullOrBlank() } ?: "127.0.0.1"
             val targetPort = autoPort.takeIf { it in 1..65535 } ?: 9090
             return ConsoleSLaunchExtras(
                 ip = targetIp,
                 port = targetPort,
-                mode = autoMode
+                mode = autoMode ?: "CONSOLES"
             )
         }
         return null

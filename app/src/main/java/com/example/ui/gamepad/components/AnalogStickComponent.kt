@@ -4,7 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -51,12 +52,15 @@ fun AnalogStickComponent(
                 .size(config.sizeDp.dp)
                 .pointerInput(config) {
                     val radius = size.width / 2f
-                    val maxTravel = radius * 0.60f
+                    val maxTravel = (radius * 0.60f).coerceAtLeast(1f)
 
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            val dx = offset.x - radius
-                            val dy = offset.y - radius
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+
+                        fun updateFromOffset(pos: Offset) {
+                            val dx = pos.x - radius
+                            val dy = pos.y - radius
                             val dist = sqrt(dx * dx + dy * dy)
                             val clampedDist = dist.coerceAtMost(maxTravel)
                             val angle = atan2(dy, dx)
@@ -68,39 +72,29 @@ fun AnalogStickComponent(
                                 stickOffsetAnimY.snapTo(curY)
                             }
                             onPositionChanged(curX / maxTravel, -(curY / maxTravel))
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            val newX = stickOffsetAnimX.value + dragAmount.x
-                            val newY = stickOffsetAnimY.value + dragAmount.y
-                            val dist = sqrt(newX * newX + newY * newY)
-                            val angle = atan2(newY, newX)
+                        }
 
-                            val clampedDist = dist.coerceAtMost(maxTravel)
-                            val finalX = cos(angle) * clampedDist
-                            val finalY = sin(angle) * clampedDist
-
-                            scope.launch {
-                                stickOffsetAnimX.snapTo(finalX)
-                                stickOffsetAnimY.snapTo(finalY)
+                        try {
+                            updateFromOffset(down.position)
+                            val pointerId = down.id
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                change.consume()
+                                updateFromOffset(change.position)
                             }
-                            onPositionChanged(finalX / maxTravel, -(finalY / maxTravel))
-                        },
-                        onDragEnd = {
-                            scope.launch {
-                                launch { stickOffsetAnimX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
-                                launch { stickOffsetAnimY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
-                            }
-                            onPositionChanged(0f, 0f)
-                        },
-                        onDragCancel = {
+                        } finally {
                             scope.launch {
                                 launch { stickOffsetAnimX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
                                 launch { stickOffsetAnimY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
                             }
                             onPositionChanged(0f, 0f)
                         }
-                    )
+                    }
                 }
         ) {
             val center = Offset(size.width / 2f, size.height / 2f)

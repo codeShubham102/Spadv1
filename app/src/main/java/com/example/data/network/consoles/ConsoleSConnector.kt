@@ -21,10 +21,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -52,96 +54,172 @@ sealed class ConsoleSConnectionState {
 }
 
 /**
- * Pure protocol codec and URI/manual-IP pairing parser for ConsoleS Hub Mode.
+ * Pure protocol codec, UDP discovery response parser, and QR/manual-IP pairing parser
+ * for ConsoleS Hub Mode & Single-Phone Dual-Screen TV Mode.
  */
 object ConsoleSProtocol {
     const val SERVICE_TYPE = "_consoles._tcp."
+    const val DISCOVER_PAYLOAD = "DISCOVER_CONSOLES"
     const val DEFAULT_UDP_PORT = 9090
     const val DEFAULT_WS_PORT = 8765
-    const val STREAM_INTERVAL_MS = 16L // ~60Hz low-latency UDP stream
+    const val DEVICE_NAME = "S!pad"
 
-    // Exact 16-bit DualShock bitmask expected by ConsoleS Hub
-    const val BIT_CROSS = 1 shl 0      // 0x0001
-    const val BIT_CIRCLE = 1 shl 1     // 0x0002
-    const val BIT_SQUARE = 1 shl 2     // 0x0004
-    const val BIT_TRIANGLE = 1 shl 3   // 0x0008
-    const val BIT_L1 = 1 shl 4         // 0x0010
-    const val BIT_R1 = 1 shl 5         // 0x0020
-    const val BIT_OPTIONS = 1 shl 6    // 0x0040
-    const val BIT_SHARE = 1 shl 7      // 0x0080
-    const val BIT_DPAD_UP = 1 shl 8    // 0x0100
-    const val BIT_DPAD_DOWN = 1 shl 9  // 0x0200
-    const val BIT_DPAD_LEFT = 1 shl 10 // 0x0400
-    const val BIT_DPAD_RIGHT = 1 shl 11 // 0x0800
-    const val BIT_PS_HOME = 1 shl 12   // 0x1000
+    // Streaming cadence: ~60Hz during active input, ~25Hz steady heartbeat while idle
+    const val ACTIVE_STREAM_INTERVAL_MS = 16L
+    const val IDLE_HEARTBEAT_INTERVAL_MS = 40L
 
-    const val HELLO_PACKET_JSON = """{"type":"HELLO","client":"S!pad","version":"1.0"}"""
+    // Exact 17-bit ConsoleS button bitmask positions (bits 0..16)
+    const val BIT_CROSS = 1 shl 0       // 0: Cross (A)
+    const val BIT_CIRCLE = 1 shl 1      // 1: Circle (B)
+    const val BIT_SQUARE = 1 shl 2      // 2: Square (X)
+    const val BIT_TRIANGLE = 1 shl 3    // 3: Triangle (Y)
+    const val BIT_DPAD_UP = 1 shl 4     // 4: D-Pad Up
+    const val BIT_DPAD_DOWN = 1 shl 5   // 5: D-Pad Down
+    const val BIT_DPAD_LEFT = 1 shl 6   // 6: D-Pad Left
+    const val BIT_DPAD_RIGHT = 1 shl 7  // 7: D-Pad Right
+    const val BIT_L1 = 1 shl 8          // 8: L1
+    const val BIT_R1 = 1 shl 9          // 9: R1
+    const val BIT_OPTIONS = 1 shl 10    // 10: Options / Start
+    const val BIT_SHARE = 1 shl 11      // 11: Share / Select
+    const val BIT_PS_HOME = 1 shl 12    // 12: PS Home / Guide
+    const val BIT_L2 = 1 shl 13         // 13: L2 digital
+    const val BIT_R2 = 1 shl 14         // 14: R2 digital
+    const val BIT_L3 = 1 shl 15         // 15: L3 stick click
+    const val BIT_R3 = 1 shl 16         // 16: R3 stick click
+
+    const val HELLO_PACKET_JSON = """{"type":"HELLO","client":"S!pad","device":"S!pad","version":"1.0"}"""
 
     /**
-     * Packs S!pad's pressed button set into ConsoleS's exact 16-bit DualShock integer bitmask.
+     * Packs S!pad's pressed buttons (plus optional analog trigger thresholds) into ConsoleS's
+     * exact 17-bit DualShock integer bitmask (bits 0..16).
      */
-    fun packDualShockBitmask(buttons: Set<GamepadButton>): Int {
+    fun packDualShockBitmask(
+        buttons: Set<GamepadButton>,
+        leftTrigger: Float = 0f,
+        rightTrigger: Float = 0f
+    ): Int {
         var mask = 0
         if (GamepadButton.A in buttons) mask = mask or BIT_CROSS
         if (GamepadButton.B in buttons) mask = mask or BIT_CIRCLE
         if (GamepadButton.X in buttons) mask = mask or BIT_SQUARE
         if (GamepadButton.Y in buttons) mask = mask or BIT_TRIANGLE
-        if (GamepadButton.L1 in buttons) mask = mask or BIT_L1
-        if (GamepadButton.R1 in buttons) mask = mask or BIT_R1
-        if (GamepadButton.START in buttons) mask = mask or BIT_OPTIONS
-        if (GamepadButton.SELECT in buttons) mask = mask or BIT_SHARE
         if (GamepadButton.DPAD_UP in buttons) mask = mask or BIT_DPAD_UP
         if (GamepadButton.DPAD_DOWN in buttons) mask = mask or BIT_DPAD_DOWN
         if (GamepadButton.DPAD_LEFT in buttons) mask = mask or BIT_DPAD_LEFT
         if (GamepadButton.DPAD_RIGHT in buttons) mask = mask or BIT_DPAD_RIGHT
+        if (GamepadButton.L1 in buttons) mask = mask or BIT_L1
+        if (GamepadButton.R1 in buttons) mask = mask or BIT_R1
+        if (GamepadButton.START in buttons) mask = mask or BIT_OPTIONS
+        if (GamepadButton.SELECT in buttons) mask = mask or BIT_SHARE
         if (GamepadButton.GUIDE in buttons) mask = mask or BIT_PS_HOME
-        return mask and 0xFFFF
+        if (GamepadButton.L2 in buttons || leftTrigger > 0.25f) mask = mask or BIT_L2
+        if (GamepadButton.R2 in buttons || rightTrigger > 0.25f) mask = mask or BIT_R2
+        if (GamepadButton.L3 in buttons) mask = mask or BIT_L3
+        if (GamepadButton.R3 in buttons) mask = mask or BIT_R3
+        return mask and 0x1FFFF
     }
 
     /**
-     * Formats the exact ConsoleS UDP INPUT JSON payload:
-     * {"type":"INPUT","source":"SPAD","buttons":<int_bitmask>,"lx":<float>,"ly":<float>,"rx":<float>,"ry":<float>,"l2":<float>,"r2":<float>}
+     * Formats ConsoleS UDP INPUT JSON payload:
+     * - Contains "device", "buttons" (17-bit bitmask), "lx", "ly", "rx", "ry" (-1.0..1.0, NEGATIVE Y = UP),
+     *   and "l2", "r2" (0.0..1.0).
+     * - Note: S!pad's internal SpadInputState stores +Y as UP (for Xbox/PC ViGEmBus), so we negate Y
+     *   here to match ConsoleS's convention (negative Y = UP).
      */
-    fun buildInputJson(state: SpadInputState): String {
-        val bitmask = packDualShockBitmask(state.pressedButtons)
-        val lx = cleanFloat(state.leftStick.x.coerceIn(-1f, 1f))
-        val ly = cleanFloat(state.leftStick.y.coerceIn(-1f, 1f))
-        val rx = cleanFloat(state.rightStick.x.coerceIn(-1f, 1f))
-        val ry = cleanFloat(state.rightStick.y.coerceIn(-1f, 1f))
+    fun buildInputJson(state: SpadInputState, deviceName: String = DEVICE_NAME): String {
         val l2 = cleanFloat(state.leftTrigger.coerceIn(0f, 1f))
         val r2 = cleanFloat(state.rightTrigger.coerceIn(0f, 1f))
+        val bitmask = packDualShockBitmask(state.pressedButtons, l2, r2)
+        val lx = cleanFloat(state.leftStick.x.coerceIn(-1f, 1f))
+        val ly = cleanFloat((-state.leftStick.y).coerceIn(-1f, 1f))
+        val rx = cleanFloat(state.rightStick.x.coerceIn(-1f, 1f))
+        val ry = cleanFloat((-state.rightStick.y).coerceIn(-1f, 1f))
+        val safeDevice = deviceName.replace("\"", "").replace("\\", "").ifBlank { DEVICE_NAME }
 
         return String.format(
             Locale.US,
-            """{"type":"INPUT","source":"SPAD","buttons":%d,"lx":%.4f,"ly":%.4f,"rx":%.4f,"ry":%.4f,"l2":%.4f,"r2":%.4f}""",
-            bitmask, lx, ly, rx, ry, l2, r2
+            """{"type":"INPUT","source":"SPAD","device":"%s","buttons":%d,"lx":%.4f,"ly":%.4f,"rx":%.4f,"ry":%.4f,"l2":%.4f,"r2":%.4f}""",
+            safeDevice, bitmask, lx, ly, rx, ry, l2, r2
         )
     }
 
     private fun cleanFloat(v: Float): Float = if (abs(v) < 0.0001f) 0f else v
 
     /**
-     * Parses either a ConsoleS QR pairing URI:
-     *   consoles://pair?ip=<IP>&udp=9090&ws=8765&name=<NAME>
-     * or a plain manual target:
-     *   192.168.1.50:9090  or  192.168.1.50
+     * Parses a UDP discovery JSON response from ConsoleS after broadcasting "DISCOVER_CONSOLES" on port 9090.
+     * Expected JSON includes `ip` and `udpPort` (with optional `wsPort`, `host`/`name`).
+     */
+    fun parseDiscoveryResponse(rawJson: String, fallbackSenderIp: String? = null): ConsoleSHost? {
+        val trimmed = rawJson.trim()
+        if (!trimmed.startsWith("{")) return null
+        return try {
+            val json = JSONObject(trimmed)
+            val ip = json.optString("ip", "")
+                .ifBlank { json.optString("ipAddress", "") }
+                .ifBlank { fallbackSenderIp.orEmpty() }
+                .trim()
+            if (!isValidHostAddress(ip)) return null
+
+            val udpPort = when {
+                json.has("udpPort") -> json.optInt("udpPort", DEFAULT_UDP_PORT)
+                json.has("udp") -> json.optInt("udp", DEFAULT_UDP_PORT)
+                json.has("port") -> json.optInt("port", DEFAULT_UDP_PORT)
+                else -> DEFAULT_UDP_PORT
+            }.takeIf { it in 1..65535 } ?: DEFAULT_UDP_PORT
+
+            val wsPort = when {
+                json.has("wsPort") -> json.optInt("wsPort", DEFAULT_WS_PORT)
+                json.has("ws") -> json.optInt("ws", DEFAULT_WS_PORT)
+                else -> DEFAULT_WS_PORT
+            }.takeIf { it in 1..65535 } ?: DEFAULT_WS_PORT
+
+            val hostName = json.optString("host", "")
+                .ifBlank { json.optString("name", "") }
+                .ifBlank { json.optString("device", "") }
+                .trim()
+                .ifEmpty { "ConsoleS ($ip)" }
+
+            ConsoleSHost(
+                name = hostName,
+                ipAddress = ip,
+                udpPort = udpPort,
+                wsPort = wsPort,
+                isAutoDiscovered = true
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Parses ConsoleS QR pairing URIs and manual targets:
+     * 1. `consoles://<ip>:8765?udp=9090&host=ConsoleS`
+     * 2. `consoles://pair?ip=<IP>&udp=9090&ws=8765&name=<NAME>`
+     * 3. Plain manual target: `192.168.1.50:9090` or `192.168.1.50`
      */
     fun parsePairingInput(rawInput: String): ConsoleSHost? {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return null
 
-        // 1. URI form: consoles://pair?ip=...&udp=9090&ws=8765&name=...
+        // 1. URI forms:
+        //    - consoles://<ip>:8765?udp=9090&host=ConsoleS
+        //    - consoles://pair?ip=<IP>&udp=9090&ws=8765&name=<NAME>
         if (trimmed.startsWith("consoles://", ignoreCase = true)) {
             return try {
                 val uri = URI(trimmed)
                 val queryParams = parseQueryParams(uri.rawQuery.orEmpty())
-                val ip = queryParams["ip"]?.trim().orEmpty()
-                    .ifEmpty { uri.host?.takeIf { !it.equals("pair", ignoreCase = true) }.orEmpty() }
+                val uriHost = uri.host?.takeIf { !it.equals("pair", ignoreCase = true) }.orEmpty()
+                val ip = queryParams["ip"]?.trim().orEmpty().ifEmpty { uriHost }
                 if (!isValidHostAddress(ip)) return null
 
-                val udpPort = queryParams["udp"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: DEFAULT_UDP_PORT
-                val wsPort = queryParams["ws"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: DEFAULT_WS_PORT
-                val name = queryParams["name"]?.trim().orEmpty().ifEmpty { "ConsoleS ($ip)" }
+                val udpPort = (queryParams["udp"] ?: queryParams["udpport"])
+                    ?.toIntOrNull()?.takeIf { it in 1..65535 } ?: DEFAULT_UDP_PORT
+                val wsPort = (queryParams["ws"] ?: queryParams["wsport"])
+                    ?.toIntOrNull()?.takeIf { it in 1..65535 }
+                    ?: uri.port.takeIf { it in 1..65535 }
+                    ?: DEFAULT_WS_PORT
+                val name = (queryParams["host"] ?: queryParams["name"])
+                    ?.trim().orEmpty().ifEmpty { "ConsoleS ($ip)" }
 
                 ConsoleSHost(
                     name = name,
@@ -197,7 +275,6 @@ object ConsoleSProtocol {
 
     private fun isValidHostAddress(host: String): Boolean {
         if (host.isBlank() || host.contains(' ') || host.length > 253) return false
-        // Accept IPv4 or local mDNS hostname (e.g. consoles.local)
         val ipv4Parts = host.split('.')
         if (ipv4Parts.size == 4 && ipv4Parts.all { part ->
                 part.isNotEmpty() && part.all { it.isDigit() } && (part.toIntOrNull() in 0..255)
@@ -210,8 +287,8 @@ object ConsoleSProtocol {
 }
 
 /**
- * Manages Zero-Config NSD Auto-Discovery (_consoles._tcp.), QR/Manual Pairing,
- * HELLO UDP handshake, and 60Hz low-latency UDP controller streaming for ConsoleS Hub Mode.
+ * Manages ConsoleS Wi-Fi Auto-Discovery (UDP broadcast "DISCOVER_CONSOLES" on port 9090 + NSD _consoles._tcp.),
+ * QR/Manual Pairing, HELLO handshake, immediate press/release dispatch, and steady 25–60Hz UDP streaming.
  */
 class ConsoleSConnector(
     context: Context,
@@ -247,6 +324,9 @@ class ConsoleSConnector(
     private var multicastLock: WifiManager.MulticastLock? = null
     private val activeServiceCallbacks = CopyOnWriteArrayList<Any>()
 
+    private var udpDiscoveryJob: Job? = null
+    private var udpDiscoverySocket: DatagramSocket? = null
+
     private var udpSocket: DatagramSocket? = null
     private var targetInetAddress: InetAddress? = null
     private var targetUdpPort: Int = ConsoleSProtocol.DEFAULT_UDP_PORT
@@ -266,17 +346,22 @@ class ConsoleSConnector(
     }
 
     /**
-     * Starts zero-config NSD scanning for `_consoles._tcp.` on local Wi-Fi.
+     * Starts dual auto-discovery on local Wi-Fi:
+     * 1. UDP Broadcast `"DISCOVER_CONSOLES"` on port 9090 (reading JSON response with `ip` & `udpPort`)
+     * 2. NSD `_consoles._tcp.` service discovery
      */
     fun startDiscovery() {
-        val manager = nsdManager ?: run {
-            Log.w(TAG, "NsdManager unavailable on this device")
-            return
-        }
-        if (_isScanning.value && discoveryListener != null) return
+        if (_isScanning.value && (udpDiscoveryJob?.isActive == true || discoveryListener != null)) return
 
         stopDiscovery()
+        _isScanning.value = true
         acquireMulticastLock()
+
+        // 1. Start UDP broadcast discovery ("DISCOVER_CONSOLES" -> port 9090)
+        startUdpBroadcastDiscovery()
+
+        // 2. Start NSD discovery (_consoles._tcp.) in parallel if available
+        val manager = nsdManager ?: return
 
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {
@@ -287,12 +372,12 @@ class ConsoleSConnector(
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 val type = serviceInfo.serviceType ?: return
                 if (!type.contains("_consoles", ignoreCase = true)) return
-                Log.d(TAG, "ConsoleS service found: ${serviceInfo.serviceName}")
+                Log.d(TAG, "ConsoleS NSD service found: ${serviceInfo.serviceName}")
                 resolveDiscoveredService(manager, serviceInfo)
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                Log.d(TAG, "ConsoleS service lost: ${serviceInfo.serviceName}")
+                Log.d(TAG, "ConsoleS NSD service lost: ${serviceInfo.serviceName}")
                 val remaining = _discoveredHosts.value.filterNot {
                     it.isAutoDiscovered && it.name.equals(serviceInfo.serviceName, ignoreCase = true)
                 }
@@ -303,18 +388,17 @@ class ConsoleSConnector(
             }
 
             override fun onDiscoveryStopped(serviceType: String) {
-                _isScanning.value = false
+                if (udpDiscoveryJob?.isActive != true) {
+                    _isScanning.value = false
+                }
             }
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                 Log.w(TAG, "NSD startDiscovery failed: code=$errorCode")
-                _isScanning.value = false
                 safeStopNsd(manager, this)
             }
 
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                _isScanning.value = false
-            }
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
 
         discoveryListener = listener
@@ -322,17 +406,116 @@ class ConsoleSConnector(
             manager.discoverServices(ConsoleSProtocol.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start NSD discovery", e)
-            _isScanning.value = false
             discoveryListener = null
-            releaseMulticastLock()
         }
     }
 
+    private fun startUdpBroadcastDiscovery() {
+        udpDiscoveryJob?.cancel()
+        udpDiscoveryJob = scope.launch {
+            var socket: DatagramSocket? = null
+            try {
+                socket = DatagramSocket().apply {
+                    broadcast = true
+                    reuseAddress = true
+                    soTimeout = 350
+                }
+                udpDiscoverySocket = socket
+
+                val discoverBytes = ConsoleSProtocol.DISCOVER_PAYLOAD.toByteArray(StandardCharsets.UTF_8)
+                val recvBuf = ByteArray(1024)
+                var lastBroadcastMs = 0L
+
+                while (isActive && _isScanning.value) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBroadcastMs >= 1500L) {
+                        lastBroadcastMs = now
+                        val targets = resolveBroadcastAddresses()
+                        for (addr in targets) {
+                            try {
+                                val probe = DatagramPacket(
+                                    discoverBytes,
+                                    discoverBytes.size,
+                                    addr,
+                                    ConsoleSProtocol.DEFAULT_UDP_PORT
+                                )
+                                socket.send(probe)
+                            } catch (e: Exception) {
+                                Log.d(TAG, "Broadcast send to ${addr.hostAddress} skipped: ${e.message}")
+                            }
+                        }
+                    }
+
+                    // Listen for JSON discovery replies
+                    try {
+                        val reply = DatagramPacket(recvBuf, recvBuf.size)
+                        socket.receive(reply)
+                        val senderIp = reply.address?.hostAddress
+                        val payload = String(reply.data, reply.offset, reply.length, StandardCharsets.UTF_8).trim()
+                        if (payload != ConsoleSProtocol.DISCOVER_PAYLOAD) {
+                            val host = ConsoleSProtocol.parseDiscoveryResponse(payload, senderIp)
+                            if (host != null) {
+                                upsertDiscoveredHost(host)
+                            }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        // Normal receive timeout, loop to re-broadcast if needed
+                    } catch (e: Exception) {
+                        if (isActive) {
+                            Log.d(TAG, "UDP discovery receive error: ${e.message}")
+                            delay(250)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "UDP broadcast discovery stopped: ${e.message}")
+            } finally {
+                try {
+                    socket?.close()
+                } catch (_: Exception) {}
+                if (udpDiscoverySocket === socket) {
+                    udpDiscoverySocket = null
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveBroadcastAddresses(): List<InetAddress> {
+        val result = linkedSetOf<InetAddress>()
+        try {
+            result.add(InetAddress.getByName("255.255.255.255"))
+        } catch (_: Exception) {}
+
+        try {
+            val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val dhcp = wifi?.dhcpInfo
+            if (dhcp != null && dhcp.ipAddress != 0 && dhcp.netmask != 0) {
+                val broadcast = (dhcp.ipAddress and dhcp.netmask) or dhcp.netmask.inv()
+                val quads = ByteArray(4)
+                for (k in 0..3) {
+                    quads[k] = ((broadcast shr (k * 8)) and 0xFF).toByte()
+                }
+                result.add(InetAddress.getByAddress(quads))
+            }
+        } catch (_: Exception) {}
+
+        return result.toList()
+    }
+
     fun stopDiscovery() {
+        _isScanning.value = false
+
+        udpDiscoveryJob?.cancel()
+        udpDiscoveryJob = null
+        try {
+            udpDiscoverySocket?.close()
+        } catch (_: Exception) {}
+        udpDiscoverySocket = null
+
         val manager = nsdManager
         val listener = discoveryListener
         discoveryListener = null
-        _isScanning.value = false
 
         if (manager != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -364,7 +547,7 @@ class ConsoleSConnector(
                         ?: resolved.hostAddresses.firstOrNull { !it.isLoopbackAddress }
                         ?: return
                     val ip = hostAddr.hostAddress ?: return
-                    publishResolvedHost(resolved, ip)
+                    publishResolvedNsdHost(resolved, ip)
                 }
 
                 override fun onServiceLost() {}
@@ -391,7 +574,7 @@ class ConsoleSConnector(
                             override fun onServiceResolved(resolved: NsdServiceInfo) {
                                 @Suppress("DEPRECATION")
                                 val ip = resolved.host?.hostAddress ?: return
-                                publishResolvedHost(resolved, ip)
+                                publishResolvedNsdHost(resolved, ip)
                             }
                         })
                         delay(250)
@@ -403,7 +586,7 @@ class ConsoleSConnector(
         }
     }
 
-    private fun publishResolvedHost(resolved: NsdServiceInfo, ip: String) {
+    private fun publishResolvedNsdHost(resolved: NsdServiceInfo, ip: String) {
         val attrs = try {
             resolved.attributes ?: emptyMap()
         } catch (_: Exception) {
@@ -424,28 +607,33 @@ class ConsoleSConnector(
             ?: resolved.serviceName?.takeIf { it.isNotBlank() }
             ?: "ConsoleS ($ip)"
 
-        val host = ConsoleSHost(
-            name = hostName,
-            ipAddress = ip,
-            udpPort = udpPort,
-            wsPort = wsPort,
-            isAutoDiscovered = true
+        upsertDiscoveredHost(
+            ConsoleSHost(
+                name = hostName,
+                ipAddress = ip,
+                udpPort = udpPort,
+                wsPort = wsPort,
+                isAutoDiscovered = true
+            )
         )
+    }
 
-        val current = _discoveredHosts.value.filterNot { it.ipAddress == ip }.toMutableList()
+    private fun upsertDiscoveredHost(host: ConsoleSHost) {
+        val current = _discoveredHosts.value.filterNot { it.ipAddress == host.ipAddress }.toMutableList()
         current.add(0, host)
         _discoveredHosts.value = current
         _discoveredHost.value = host
-        Log.i(TAG, "Resolved ConsoleS host: ${host.name} @ ${host.ipAddress} (UDP ${host.udpPort}, WS ${host.wsPort})")
+        Log.i(TAG, "Discovered ConsoleS host: ${host.name} @ ${host.ipAddress} (UDP ${host.udpPort}, WS ${host.wsPort})")
     }
 
     /**
-     * Parses a QR code (`consoles://pair?...`) or manual `IP[:PORT]` string and connects immediately.
+     * Parses a QR code (`consoles://<ip>:8765?udp=9090&host=ConsoleS` or `consoles://pair?...`)
+     * or manual `IP[:PORT]` string and connects immediately.
      */
     fun connectFromQrOrIp(rawInput: String): ConsoleSHost? = connectFromPairingString(rawInput)
 
     /**
-     * Parses a QR code (`consoles://pair?...`) or manual `IP[:PORT]` string and connects immediately.
+     * Parses a QR code or manual `IP[:PORT]` string and connects immediately.
      */
     fun connectFromPairingString(rawInput: String): ConsoleSHost? {
         val host = ConsoleSProtocol.parsePairingInput(rawInput)
@@ -459,7 +647,7 @@ class ConsoleSConnector(
 
     /**
      * Connects to a ConsoleS host, sends the initial UDP HELLO handshake packet to port 9090,
-     * and starts the 60Hz low-latency UDP controller stream.
+     * and starts the steady 25–60Hz UDP controller stream & heartbeat loop.
      */
     fun connect(host: ConsoleSHost) {
         disconnect(keepError = false)
@@ -477,10 +665,10 @@ class ConsoleSConnector(
                 targetUdpPort = host.udpPort
                 udpSocket = socket
 
-                // Send initial HELLO handshake packet (sent twice 75ms apart for UDP reliability)
+                // Send initial HELLO handshake packet (sent twice 60ms apart for UDP reliability)
                 val helloBytes = ConsoleSProtocol.HELLO_PACKET_JSON.toByteArray(StandardCharsets.UTF_8)
                 sendRawDatagram(socket, resolvedAddress, host.udpPort, helloBytes)
-                delay(75)
+                delay(60)
                 sendRawDatagram(socket, resolvedAddress, host.udpPort, helloBytes)
 
                 // Track in discovered hosts list if not already present
@@ -507,16 +695,28 @@ class ConsoleSConnector(
     }
 
     /**
-     * Updates the latest controller input state. Button transitions dispatch immediately;
-     * analog sticks & triggers stream smoothly at up to 60Hz.
+     * Updates the latest controller input state.
+     * Every button press/release and joystick release dispatches immediately over UDP,
+     * while the background loop maintains a steady 25–60Hz stream/heartbeat.
      */
     fun updateInputState(state: SpadInputState) {
         latestInputState.set(state)
         if (_connectionState.value !is ConsoleSConnectionState.Connected) return
 
-        val newMask = ConsoleSProtocol.packDualShockBitmask(state.pressedButtons)
+        val newMask = ConsoleSProtocol.packDualShockBitmask(
+            state.pressedButtons,
+            state.leftTrigger,
+            state.rightTrigger
+        )
         val prevMask = lastSentBitmask.get()
-        if (newMask != prevMask) {
+        val prevState = lastSentState.get()
+        val stickJustReleased = prevState != null &&
+            (prevState.leftStick.x != 0f || prevState.leftStick.y != 0f ||
+                prevState.rightStick.x != 0f || prevState.rightStick.y != 0f) &&
+            state.leftStick.x == 0f && state.leftStick.y == 0f &&
+            state.rightStick.x == 0f && state.rightStick.y == 0f
+
+        if (newMask != prevMask || stickJustReleased) {
             lastSentBitmask.set(newMask)
             lastSentState.set(state)
             scope.launch {
@@ -528,8 +728,9 @@ class ConsoleSConnector(
     private fun start60HzStreamLoop() {
         streamJob?.cancel()
         streamJob = scope.launch {
-            var neutralSent = false
+            var lastHeartbeatMs = 0L
             while (isActive && _connectionState.value is ConsoleSConnectionState.Connected) {
+                val now = System.currentTimeMillis()
                 val state = latestInputState.get()
                 val prev = lastSentState.get()
                 val hasActiveInput = state.hasAnyInput
@@ -541,16 +742,21 @@ class ConsoleSConnector(
                     abs(prev.rightStick.y - state.rightStick.y) > 0.002f ||
                     abs(prev.leftTrigger - state.leftTrigger) > 0.004f ||
                     abs(prev.rightTrigger - state.rightTrigger) > 0.004f
+                val heartbeatDue = (now - lastHeartbeatMs) >= ConsoleSProtocol.IDLE_HEARTBEAT_INTERVAL_MS
 
-                if (hasActiveInput || stateChanged || !neutralSent) {
-                    lastSentBitmask.set(ConsoleSProtocol.packDualShockBitmask(state.pressedButtons))
+                if (hasActiveInput || stateChanged || heartbeatDue) {
+                    val mask = ConsoleSProtocol.packDualShockBitmask(
+                        state.pressedButtons,
+                        state.leftTrigger,
+                        state.rightTrigger
+                    )
+                    lastSentBitmask.set(mask)
                     lastSentState.set(state)
                     dispatchStatePacket(state)
-                    neutralSent = !hasActiveInput
+                    lastHeartbeatMs = now
                 }
 
                 // Update 1-second PPS telemetry window
-                val now = System.currentTimeMillis()
                 val elapsed = now - lastPpsTimestampMs.get()
                 if (elapsed >= 1000L) {
                     val count = packetsSentInWindow.getAndSet(0)
@@ -558,7 +764,7 @@ class ConsoleSConnector(
                     lastPpsTimestampMs.set(now)
                 }
 
-                delay(ConsoleSProtocol.STREAM_INTERVAL_MS)
+                delay(ConsoleSProtocol.ACTIVE_STREAM_INTERVAL_MS)
             }
         }
     }

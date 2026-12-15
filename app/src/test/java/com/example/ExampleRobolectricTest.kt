@@ -336,52 +336,78 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun consoles_dualshock_16bit_bitmask_and_json_schema() {
+    fun consoles_dualshock_17bit_bitmask_and_json_schema() {
         val protocol = com.example.data.network.consoles.ConsoleSProtocol
 
-        // Verify HELLO handshake JSON exact format
-        assertEquals("""{"type":"HELLO","client":"S!pad","version":"1.0"}""", protocol.HELLO_PACKET_JSON)
+        // Verify UDP broadcast discovery payload and HELLO handshake
+        assertEquals("DISCOVER_CONSOLES", protocol.DISCOVER_PAYLOAD)
+        val helloJson = JSONObject(protocol.HELLO_PACKET_JSON)
+        assertEquals("HELLO", helloJson.getString("type"))
+        assertEquals("S!pad", helloJson.getString("device"))
 
-        // Verify every individual DualShock button bit
-        assertEquals(0x0001, protocol.packDualShockBitmask(setOf(GamepadButton.A)))          // Cross
-        assertEquals(0x0002, protocol.packDualShockBitmask(setOf(GamepadButton.B)))          // Circle
-        assertEquals(0x0004, protocol.packDualShockBitmask(setOf(GamepadButton.X)))          // Square
-        assertEquals(0x0008, protocol.packDualShockBitmask(setOf(GamepadButton.Y)))          // Triangle
-        assertEquals(0x0010, protocol.packDualShockBitmask(setOf(GamepadButton.L1)))         // L1
-        assertEquals(0x0020, protocol.packDualShockBitmask(setOf(GamepadButton.R1)))         // R1
-        assertEquals(0x0040, protocol.packDualShockBitmask(setOf(GamepadButton.START)))      // Options / Start
-        assertEquals(0x0080, protocol.packDualShockBitmask(setOf(GamepadButton.SELECT)))     // Share / Select
-        assertEquals(0x0100, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_UP)))    // D-Pad Up
-        assertEquals(0x0200, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_DOWN)))  // D-Pad Down
-        assertEquals(0x0400, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_LEFT)))  // D-Pad Left
-        assertEquals(0x0800, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_RIGHT))) // D-Pad Right
-        assertEquals(0x1000, protocol.packDualShockBitmask(setOf(GamepadButton.GUIDE)))      // PS Home
+        // Verify exact 17-bit ConsoleS button bit order (bits 0..16)
+        assertEquals(1 shl 0, protocol.packDualShockBitmask(setOf(GamepadButton.A)))          // 0: Cross
+        assertEquals(1 shl 1, protocol.packDualShockBitmask(setOf(GamepadButton.B)))          // 1: Circle
+        assertEquals(1 shl 2, protocol.packDualShockBitmask(setOf(GamepadButton.X)))          // 2: Square
+        assertEquals(1 shl 3, protocol.packDualShockBitmask(setOf(GamepadButton.Y)))          // 3: Triangle
+        assertEquals(1 shl 4, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_UP)))    // 4: D-Pad Up
+        assertEquals(1 shl 5, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_DOWN)))  // 5: D-Pad Down
+        assertEquals(1 shl 6, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_LEFT)))  // 6: D-Pad Left
+        assertEquals(1 shl 7, protocol.packDualShockBitmask(setOf(GamepadButton.DPAD_RIGHT))) // 7: D-Pad Right
+        assertEquals(1 shl 8, protocol.packDualShockBitmask(setOf(GamepadButton.L1)))         // 8: L1
+        assertEquals(1 shl 9, protocol.packDualShockBitmask(setOf(GamepadButton.R1)))         // 9: R1
+        assertEquals(1 shl 10, protocol.packDualShockBitmask(setOf(GamepadButton.START)))     // 10: Options
+        assertEquals(1 shl 11, protocol.packDualShockBitmask(setOf(GamepadButton.SELECT)))    // 11: Share
+        assertEquals(1 shl 12, protocol.packDualShockBitmask(setOf(GamepadButton.GUIDE)))     // 12: PS Home
+        assertEquals(1 shl 13, protocol.packDualShockBitmask(setOf(GamepadButton.L2)))        // 13: L2
+        assertEquals(1 shl 14, protocol.packDualShockBitmask(setOf(GamepadButton.R2)))        // 14: R2
+        assertEquals(1 shl 15, protocol.packDualShockBitmask(setOf(GamepadButton.L3)))        // 15: L3
+        assertEquals(1 shl 16, protocol.packDualShockBitmask(setOf(GamepadButton.R3)))        // 16: R3
 
-        // Verify combined buttons + analog sticks + triggers JSON payload
+        // Verify combined buttons + analog sticks (NEGATIVE Y = UP) + triggers + device JSON payload
         val state = SpadInputState(
-            pressedButtons = setOf(GamepadButton.A, GamepadButton.R1, GamepadButton.DPAD_UP, GamepadButton.GUIDE),
-            leftStick = StickPosition(0.75f, -0.50f),
-            rightStick = StickPosition(-0.25f, 1.0f),
-            leftTrigger = 0.40f,
-            rightTrigger = 0.95f
+            pressedButtons = setOf(GamepadButton.A, GamepadButton.DPAD_UP, GamepadButton.R1, GamepadButton.GUIDE, GamepadButton.R3),
+            leftStick = StickPosition(0.75f, 0.50f),   // internal +0.50f UP -> ConsoleS ly = -0.50f
+            rightStick = StickPosition(-0.25f, -1.0f), // internal -1.0f DOWN -> ConsoleS ry = +1.0f
+            leftTrigger = 0.40f,                       // >0.25 sets bit 13 (L2)
+            rightTrigger = 0.95f                       // >0.25 sets bit 14 (R2)
         )
         val json = JSONObject(protocol.buildInputJson(state))
-        assertEquals("INPUT", json.getString("type"))
-        assertEquals("SPAD", json.getString("source"))
-        assertEquals(0x0001 or 0x0020 or 0x0100 or 0x1000, json.getInt("buttons"))
+        assertEquals("S!pad", json.getString("device"))
+        val expectedMask = (1 shl 0) or (1 shl 4) or (1 shl 9) or (1 shl 12) or (1 shl 13) or (1 shl 14) or (1 shl 16)
+        assertEquals(expectedMask, json.getInt("buttons"))
         assertEquals(0.75, json.getDouble("lx"), 0.001)
         assertEquals(-0.50, json.getDouble("ly"), 0.001)
         assertEquals(-0.25, json.getDouble("rx"), 0.001)
         assertEquals(1.0, json.getDouble("ry"), 0.001)
         assertEquals(0.40, json.getDouble("l2"), 0.001)
         assertEquals(0.95, json.getDouble("r2"), 0.001)
+
+        // Verify neutral release state resets buttons=0 and sticks/triggers=0.0
+        val idleJson = JSONObject(protocol.buildInputJson(SpadInputState.IDLE))
+        assertEquals(0, idleJson.getInt("buttons"))
+        assertEquals(0.0, idleJson.getDouble("lx"), 0.001)
+        assertEquals(0.0, idleJson.getDouble("ly"), 0.001)
+        assertEquals(0.0, idleJson.getDouble("rx"), 0.001)
+        assertEquals(0.0, idleJson.getDouble("ry"), 0.001)
+        assertEquals(0.0, idleJson.getDouble("l2"), 0.001)
+        assertEquals(0.0, idleJson.getDouble("r2"), 0.001)
     }
 
     @Test
-    fun consoles_qr_uri_and_manual_ip_pairing_parser() {
+    fun consoles_qr_uri_udp_discovery_and_manual_ip_pairing_parser() {
+        val protocol = com.example.data.network.consoles.ConsoleSProtocol
         val connector = com.example.data.network.consoles.ConsoleSConnector
 
-        // 1. Full ConsoleS QR pairing URI
+        // 1. Primary ConsoleS QR format: consoles://<ip>:8765?udp=9090&host=ConsoleS
+        val directQrHost = connector.parsePairingInput("consoles://192.168.1.77:8765?udp=9090&host=ConsoleS")
+        assertNotNull(directQrHost)
+        assertEquals("192.168.1.77", directQrHost!!.ipAddress)
+        assertEquals(9090, directQrHost.udpPort)
+        assertEquals(8765, directQrHost.wsPort)
+        assertEquals("ConsoleS", directQrHost.name)
+
+        // 2. Legacy pair-path ConsoleS QR format
         val qrHost = connector.parsePairingInput(
             "consoles://pair?ip=192.168.1.42&udp=9090&ws=8765&name=Living%20Room%20TV"
         )
@@ -391,25 +417,37 @@ class ExampleRobolectricTest {
         assertEquals(8765, qrHost.wsPort)
         assertEquals("Living Room TV", qrHost.name)
 
-        // 2. Manual IP:PORT
+        // 3. UDP DISCOVER_CONSOLES JSON response parsing
+        val discovered = protocol.parseDiscoveryResponse(
+            """{"ip":"192.168.1.88","udpPort":9090,"wsPort":8765,"host":"ConsoleS TV"}"""
+        )
+        assertNotNull(discovered)
+        assertEquals("192.168.1.88", discovered!!.ipAddress)
+        assertEquals(9090, discovered.udpPort)
+        assertEquals(8765, discovered.wsPort)
+        assertEquals("ConsoleS TV", discovered.name)
+        assertTrue(discovered.isAutoDiscovered)
+
+        // 4. Manual IP:PORT
         val manualPortHost = connector.parsePairingInput("192.168.0.108:9191")
         assertNotNull(manualPortHost)
         assertEquals("192.168.0.108", manualPortHost!!.ipAddress)
         assertEquals(9191, manualPortHost.udpPort)
         assertEquals(8765, manualPortHost.wsPort)
 
-        // 3. Plain IP (defaults to UDP 9090, WS 8765)
+        // 5. Plain IP (defaults to UDP 9090, WS 8765)
         val plainIpHost = connector.parsePairingInput("10.0.0.25")
         assertNotNull(plainIpHost)
         assertEquals("10.0.0.25", plainIpHost!!.ipAddress)
         assertEquals(9090, plainIpHost.udpPort)
         assertEquals(8765, plainIpHost.wsPort)
 
-        // 4. Invalid strings rejected cleanly
+        // 6. Invalid strings rejected cleanly
         assertNull(connector.parsePairingInput(""))
         assertNull(connector.parsePairingInput("consoles://pair?udp=9090"))
         assertNull(connector.parsePairingInput("not a valid host"))
         assertNull(connector.parsePairingInput("192.168.1.10:99999"))
+        assertNull(protocol.parseDiscoveryResponse("not-json"))
     }
 
     @Test
@@ -433,7 +471,7 @@ class ExampleRobolectricTest {
     @Test
     fun consoles_dual_screen_launch_intent_parser() {
         // 1. Full Single-Phone Dual-Screen TV Mode intent from ConsoleS
-        val fullIntent = android.content.Intent().apply {
+        val fullIntent = android.content.Intent(ConsoleSLaunchIntentParser.ACTION_CONTROLLER).apply {
             putExtra("AUTO_CONNECT_IP", "127.0.0.1")
             putExtra("AUTO_CONNECT_PORT", 9090)
             putExtra("AUTO_MODE", "CONSOLES")
@@ -444,7 +482,14 @@ class ExampleRobolectricTest {
         assertEquals(9090, parsedFull.port)
         assertEquals("CONSOLES", parsedFull.mode)
 
-        // 2. AUTO_MODE only defaults cleanly to 127.0.0.1:9090
+        // 2. ACTION_CONTROLLER action alone defaults cleanly to 127.0.0.1:9090
+        val actionOnlyIntent = android.content.Intent(ConsoleSLaunchIntentParser.ACTION_CONTROLLER)
+        val parsedActionOnly = ConsoleSLaunchIntentParser.parse(actionOnlyIntent)
+        assertNotNull(parsedActionOnly)
+        assertEquals("127.0.0.1", parsedActionOnly!!.ip)
+        assertEquals(9090, parsedActionOnly.port)
+
+        // 3. AUTO_MODE only defaults cleanly to 127.0.0.1:9090
         val modeOnlyIntent = android.content.Intent().apply {
             putExtra("AUTO_MODE", "CONSOLES")
         }
@@ -453,7 +498,7 @@ class ExampleRobolectricTest {
         assertEquals("127.0.0.1", parsedModeOnly!!.ip)
         assertEquals(9090, parsedModeOnly.port)
 
-        // 3. Explicit IP + custom port without AUTO_MODE still triggers ConsoleS auto-connect
+        // 4. Explicit IP + custom port without AUTO_MODE still triggers ConsoleS auto-connect
         val ipOnlyIntent = android.content.Intent().apply {
             putExtra("AUTO_CONNECT_IP", " 192.168.1.50 ")
             putExtra("AUTO_CONNECT_PORT", 9191)
@@ -463,7 +508,7 @@ class ExampleRobolectricTest {
         assertEquals("192.168.1.50", parsedIpOnly!!.ip)
         assertEquals(9191, parsedIpOnly.port)
 
-        // 4. Normal app launch intent without extras returns null
+        // 5. Normal app launch intent without extras returns null
         assertNull(ConsoleSLaunchIntentParser.parse(android.content.Intent()))
         assertNull(ConsoleSLaunchIntentParser.parse(null))
     }

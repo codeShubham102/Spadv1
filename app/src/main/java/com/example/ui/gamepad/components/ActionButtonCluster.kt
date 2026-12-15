@@ -3,7 +3,8 @@ package com.example.ui.gamepad.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -114,15 +115,26 @@ private fun ActionButton(
             .scale(scale)
             .testTag("btn_${label.lowercase()}")
             .pointerInput(button) {
-                detectTapGestures(
-                    onPress = {
-                        isPressed = true
-                        onStateChanged(button, true)
-                        tryAwaitRelease()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isPressed = true
+                    onStateChanged(button, true)
+                    try {
+                        val pointerId = down.id
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                        }
+                    } finally {
                         isPressed = false
                         onStateChanged(button, false)
                     }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {

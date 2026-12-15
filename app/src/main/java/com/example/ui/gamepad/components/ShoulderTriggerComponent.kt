@@ -3,8 +3,8 @@ package com.example.ui.gamepad.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
@@ -56,15 +56,26 @@ fun BumperComponent(
             .height(heightDp.dp)
             .testTag("bumper_${label.lowercase()}")
             .pointerInput(button) {
-                detectTapGestures(
-                    onPress = {
-                        isPressed = true
-                        onStateChanged(button, true)
-                        tryAwaitRelease()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isPressed = true
+                    onStateChanged(button, true)
+                    try {
+                        val pointerId = down.id
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                        }
+                    } finally {
                         isPressed = false
                         onStateChanged(button, false)
                     }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {
@@ -130,37 +141,37 @@ fun TriggerComponent(
             .height(heightDp.dp)
             .testTag("trigger_${label.lowercase()}")
             .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        pressure = 1.0f
-                        onTriggerChanged(1.0f)
-                        onDigitalStateChanged(true)
-                        tryAwaitRelease()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var lastY = down.position.y
+                    pressure = 1.0f
+                    onTriggerChanged(1.0f)
+                    onDigitalStateChanged(true)
+                    try {
+                        val pointerId = down.id
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            val dy = change.position.y - lastY
+                            if (kotlin.math.abs(dy) > 0.5f) {
+                                lastY = change.position.y
+                                pressure = (pressure + dy / 50f).coerceIn(0f, 1f)
+                                onTriggerChanged(pressure)
+                                onDigitalStateChanged(pressure > 0.25f)
+                            }
+                            change.consume()
+                        }
+                    } finally {
                         pressure = 0.0f
                         onTriggerChanged(0.0f)
                         onDigitalStateChanged(false)
                     }
-                )
-            }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        pressure = (pressure + dragAmount.y / 50f).coerceIn(0f, 1f)
-                        onTriggerChanged(pressure)
-                        onDigitalStateChanged(pressure > 0.5f)
-                    },
-                    onDragEnd = {
-                        pressure = 0.0f
-                        onTriggerChanged(0.0f)
-                        onDigitalStateChanged(false)
-                    },
-                    onDragCancel = {
-                        pressure = 0.0f
-                        onTriggerChanged(0.0f)
-                        onDigitalStateChanged(false)
-                    }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {
@@ -249,15 +260,26 @@ fun SystemMenuButton(
             .scale(scale)
             .testTag("menu_${label.lowercase()}")
             .pointerInput(button) {
-                detectTapGestures(
-                    onPress = {
-                        isPressed = true
-                        onStateChanged(button, true)
-                        tryAwaitRelease()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isPressed = true
+                    onStateChanged(button, true)
+                    try {
+                        val pointerId = down.id
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                        }
+                    } finally {
                         isPressed = false
                         onStateChanged(button, false)
                     }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {
@@ -391,15 +413,26 @@ fun StickClickButton(
             .size(42.dp)
             .testTag("btn_${label.lowercase()}")
             .pointerInput(button) {
-                detectTapGestures(
-                    onPress = {
-                        isPressed = true
-                        onStateChanged(button, true)
-                        tryAwaitRelease()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isPressed = true
+                    onStateChanged(button, true)
+                    try {
+                        val pointerId = down.id
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                        }
+                    } finally {
                         isPressed = false
                         onStateChanged(button, false)
                     }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {
@@ -472,15 +505,26 @@ fun XboxGuideButton(
             .scale(scale)
             .testTag("btn_xbox_guide")
             .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        isPressed = true
-                        onStateChanged(GamepadButton.GUIDE, true)
-                        tryAwaitRelease()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isPressed = true
+                    onStateChanged(GamepadButton.GUIDE, true)
+                    try {
+                        val pointerId = down.id
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                        }
+                    } finally {
                         isPressed = false
                         onStateChanged(GamepadButton.GUIDE, false)
                     }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {

@@ -1,8 +1,8 @@
 package com.example.ui.gamepad.components
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -72,52 +72,41 @@ fun DpadComponent(
                     val cy = h / 2f
                     val deadzone = w * 0.15f
 
-                    detectTapGestures(
-                        onPress = { offset ->
-                            val dx = offset.x - cx
-                            val dy = offset.y - cy
-                            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-
-                            if (dist > deadzone) {
-                                val up = dy < -deadzone && kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.6f
-                                val down = dy > deadzone && kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.6f
-                                val left = dx < -deadzone && kotlin.math.abs(dy) < kotlin.math.abs(dx) * 1.6f
-                                val right = dx > deadzone && kotlin.math.abs(dy) < kotlin.math.abs(dx) * 1.6f
-                                updateStates(up, down, left, right)
-                            }
-
-                            tryAwaitRelease()
+                    fun applyPosition(pos: Offset) {
+                        val dx = pos.x - cx
+                        val dy = pos.y - cy
+                        val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                        if (dist > deadzone) {
+                            val up = dy < -deadzone && kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.6f
+                            val down = dy > deadzone && kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.6f
+                            val left = dx < -deadzone && kotlin.math.abs(dy) < kotlin.math.abs(dx) * 1.6f
+                            val right = dx > deadzone && kotlin.math.abs(dy) < kotlin.math.abs(dx) * 1.6f
+                            updateStates(up, down, left, right)
+                        } else {
                             updateStates(false, false, false, false)
                         }
-                    )
-                }
-                .pointerInput(Unit) {
-                    val w = size.width
-                    val h = size.height
-                    val cx = w / 2f
-                    val cy = h / 2f
-                    val deadzone = w * 0.15f
+                    }
 
-                    detectDragGestures(
-                        onDrag = { change, _ ->
-                            change.consume()
-                            val dx = change.position.x - cx
-                            val dy = change.position.y - cy
-                            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-
-                            if (dist > deadzone) {
-                                val up = dy < -deadzone && kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.6f
-                                val down = dy > deadzone && kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.6f
-                                val left = dx < -deadzone && kotlin.math.abs(dy) < kotlin.math.abs(dx) * 1.6f
-                                val right = dx > deadzone && kotlin.math.abs(dy) < kotlin.math.abs(dx) * 1.6f
-                                updateStates(up, down, left, right)
-                            } else {
-                                updateStates(false, false, false, false)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        try {
+                            applyPosition(down.position)
+                            val pointerId = down.id
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                change.consume()
+                                applyPosition(change.position)
                             }
-                        },
-                        onDragEnd = { updateStates(false, false, false, false) },
-                        onDragCancel = { updateStates(false, false, false, false) }
-                    )
+                        } finally {
+                            updateStates(false, false, false, false)
+                        }
+                    }
                 }
         ) {
             val w = size.width

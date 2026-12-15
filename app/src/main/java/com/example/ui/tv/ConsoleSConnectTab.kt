@@ -284,7 +284,7 @@ fun ConsoleSConnectTab(
                 Icon(Icons.Default.Wifi, contentDescription = null, tint = ConsoleSElectricBlue, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "AUTO-DISCOVERED CONSOLES HOSTS (_consoles._tcp.)",
+                    text = "AUTO-DISCOVERED CONSOLES HOSTS (UDP 9090 + NSD)",
                     color = ConsoleSElectricBlue,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
@@ -365,7 +365,7 @@ fun ConsoleSConnectTab(
                     Icon(Icons.Default.Tv, contentDescription = null, tint = ConsoleSElectricBlue.copy(alpha = 0.6f), modifier = Modifier.size(24.dp))
                     Text(
                         text = if (isScanning) {
-                            "Listening on Wi-Fi for ConsoleS (_consoles._tcp.)..."
+                            "Broadcasting DISCOVER_CONSOLES on Wi-Fi UDP 9090..."
                         } else {
                             "No ConsoleS launcher detected yet. Tap Scan ConsoleS QR or enter its IP below."
                         },
@@ -455,7 +455,7 @@ fun ConsoleSConnectTab(
                 },
                 placeholder = {
                     Text(
-                        "192.168.1.40:9090 or consoles://pair?ip=...",
+                        "192.168.1.40:9090 or consoles://192.168.1.40:8765?udp=9090",
                         color = Color(0xFF64748B),
                         fontSize = 11.sp
                     )
